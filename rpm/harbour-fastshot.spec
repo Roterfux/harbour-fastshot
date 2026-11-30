@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    38
+Release:    39
 License:    GPLv3+
 BuildArch:  noarch
 Source0:    %{name}-%{version}.tar.bz2
@@ -49,6 +49,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Mon Nov 30 2026 FastShot contributors - 0.4.0-39
+- QR codes are read all the time in photo mode (once a second, paused while shooting or
+  enhancing); the QR button, square and hint are gone. A photo or Close hides the result.
 * Thu Nov 26 2026 FastShot contributors - 0.4.0-38
 - Video crash guard also covers the crash on stop (Xperia 10 III camera provider segfault when
   libswregistrationalgo.so is missing from /odm); the settings explain the fix.

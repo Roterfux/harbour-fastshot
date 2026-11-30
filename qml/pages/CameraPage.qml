@@ -302,6 +302,7 @@ Page {
 
     // skipFocus: the photo was already focused while the finger was on the shutter
     function shoot(skipFocus) {
+        qrText = ""                         // a photo closes the QR panel
         presses.push(Date.now())
         if (presses.length > maxPending) presses.shift()
         holdEnhancing(5)
@@ -684,10 +685,13 @@ Page {
     }
 
     // ------------------------------------------------------------------ QR code scanner
-    // "QR" in the top bar. Twice a second the square in the middle of the viewfinder is copied
-    // on the GPU (like the corner thumbnail), saved small and read by qrscan.py (pure Python).
-    // If those copies come out black on this phone, small photos are read instead.
-    property bool qrMode: false
+    // Always on in photo mode (0.4.0-39): once a second, while nothing is being shot or
+    // enhanced, the middle square of the viewfinder is copied on the GPU (like the corner
+    // thumbnail), saved small and read by qrscan.py (pure Python). A found code shows a panel
+    // until it is closed or a photo is taken. If the copies come out black, scanning stops
+    // (taking photos for it, as before, would get in the way of real shots).
+    readonly property bool qrMode: !videoMode && qrMethod === "viewfinder"
+    property string qrDismissed: ""            // closed by the user: not shown again while in view
     property string qrText: ""
     property bool qrBusy: false
     property bool qrCopied: false
@@ -703,33 +707,23 @@ Page {
     readonly property real qrSide: Math.round(screenW * 0.75)
     readonly property bool qrIsLink: /^(https?:\/\/|mailto:|tel:|sms:|geo:)/i.test(qrText)
 
-    onQrModeChanged: {
-        qrText = ""
-        if (qrMode && qrFramePath === "") {
-            callPython("camworker.qr_frame_path", [], function (p) { page.qrFramePath = p })
-            callPython("camworker.qr_photo_dir", [], function (d) { page.qrPhotoDir = d })
-        }
-    }
+    onQrModeChanged: qrText = ""
+    onPyReadyChanged: if (pyReady && qrFramePath === "")
+                          callPython("camworker.qr_frame_path", [], function (p) { page.qrFramePath = p })
     onQrTextChanged: qrCopied = false
 
     function qrScan() {
         if (qrBusy || !pyReady || qrFramePath === "") return
         qrStarted = Date.now()
-        if (qrMethod === "viewfinder") {
-            qrBusy = true
-            var asked = qrGrab.grabToImage(function (result) {
-                if (!page.qrMode || !result.saveToFile(page.qrFramePath)) {
-                    page.qrBusy = false
-                    return
-                }
-                page.callPython("camworker.scan_qr", [page.qrFramePath, true], page.qrResult)
-            }, Qt.size(qrGrab.width, qrGrab.height))
-            if (!asked) qrBusy = false
-        } else if (camera.imageCapture.ready && inFlight === 0 && qrPhotoDir !== "") {
-            qrBusy = true
-            qrRequest = camera.imageCapture.captureToLocation(
-                        qrPhotoDir + "/fastshot-qr-" + Date.now() + ".jpg")
-        }
+        qrBusy = true
+        var asked = qrGrab.grabToImage(function (result) {
+            if (!page.qrMode || !result.saveToFile(page.qrFramePath)) {
+                page.qrBusy = false
+                return
+            }
+            page.callPython("camworker.scan_qr", [page.qrFramePath, true], page.qrResult)
+        }, Qt.size(qrGrab.width, qrGrab.height))
+        if (!asked) qrBusy = false
     }
 
     function qrResult(r) {
@@ -745,12 +739,13 @@ Page {
             } else if (mean >= 0 && mean < 3 && !qrSawPicture) {
                 qrBlack += 1
                 if (qrBlack >= 3) {
-                    qrMethod = "photo"
-                    console.warn("FastShot QR: viewfinder copies are black, reading photos instead")
+                    qrMethod = "off"
+                    console.warn("FastShot QR: viewfinder copies are black, scanner off")
                 }
             }
         }
-        if (qrMode && text !== "") {
+        if (text === "") qrDismissed = ""           // code gone from view: may show again
+        else if (qrMode && text !== qrDismissed) {
             qrText = text
             console.log("FastShot QR: read " + text.length + " characters in " + qrMs + " ms")
         }
@@ -758,11 +753,12 @@ Page {
 
     Timer {
         id: qrTimer
-        interval: 500
+        interval: 1000
         repeat: true
         running: page.qrMode && page.qrText === "" && page.status === PageStatus.Active
                  && Qt.application.state === Qt.ApplicationActive
                  && camera.cameraStatus === Camera.ActiveStatus
+                 && page.inFlight === 0 && page.queued === 0 && !page.holding
         onTriggered: page.qrScan()
     }
 
@@ -954,7 +950,7 @@ Page {
                   : "not written by this camera"))
         t.push("QR scanner: " + (qrScans > 0 ? qrScans + " pictures read, last took " + qrMs + " ms"
                                              : "not used yet")
-               + ", reads " + (qrMethod === "viewfinder" ? "viewfinder copies" : "photos (viewfinder copies were black)")
+               + ", reads " + (qrMethod === "viewfinder" ? "viewfinder copies" : "nothing (viewfinder copies were black, scanner off)")
                + (qrBlack > 0 ? ", black copies in a row: " + qrBlack : ""))
         t.push("Zoom: optical " + camera.maximumOpticalZoom + ", digital steps " + camera.maximumDigitalZoom
                + " (taken as up to " + zoomMaxFactor + "x), now step " + camera.digitalZoom.toFixed(1)
@@ -1635,7 +1631,6 @@ Page {
 
     function switchMode() {
         if (recording) return
-        qrMode = false
         cfg.captureMode = videoMode ? "photo" : "video"
         restartCamera()                     // captureMode changes while the camera is unloaded
     }
@@ -1746,8 +1741,7 @@ Page {
         cameraState: page.restarting ? Camera.UnloadedState
                      : page.cameraWanted ? Camera.ActiveState
                      : (page.keepLoaded ? Camera.LoadedState : Camera.UnloadedState)
-        // no flash while scanning QR codes (the scanner may take photos twice a second)
-        flash.mode: page.qrMode || page.videoMode ? Camera.FlashOff
+        flash.mode: page.videoMode ? Camera.FlashOff
                     : page.flashModes[cfg.flash] !== undefined ? page.flashModes[cfg.flash] : Camera.FlashAuto
         focus.focusMode: Camera.FocusContinuous
         focus.focusPointMode: Camera.FocusPointAuto
@@ -2166,15 +2160,14 @@ Page {
             model: [
                 { text: page.videoMode ? qsTr("● Video") : qsTr("Photo"), action: "mode", show: !page.recording },
                 { text: (page.modeNames[cfg.enhanceMode] || cfg.enhanceMode) + " ▾", action: "enhance",
-                  show: !page.recording },
-                { text: qsTr("QR"), action: "qr", show: !page.videoMode }
+                  show: !page.recording }
             ]
             delegate: Rectangle {
                 visible: modelData.show
                 width: chip.width + 2 * Theme.paddingLarge
                 height: Theme.itemSizeSmall
                 radius: height / 2
-                color: (modelData.action === "qr" && page.qrMode) || (modelData.action === "mode" && page.videoMode)
+                color: modelData.action === "mode" && page.videoMode
                        ? Theme.highlightBackgroundColor : Qt.rgba(0, 0, 0, 0.5)
                 border { width: 1; color: Qt.rgba(1, 1, 1, 0.6) }
                 Label {
@@ -2193,7 +2186,6 @@ Page {
                         if (modelData.action !== "enhance") page.enhancePicker = false
                         if (modelData.action === "enhance") page.enhancePicker = !page.enhancePicker
                         else if (modelData.action === "mode") page.switchMode()
-                        else if (modelData.action === "qr") page.qrMode = !page.qrMode
                     }
                 }
             }
@@ -2583,29 +2575,6 @@ Page {
         }
     }
 
-    // The square to hold the code in
-    Rectangle {
-        id: qrFrame
-        anchors.centerIn: viewArea
-        width: page.qrSide
-        height: width
-        visible: page.qrMode
-        color: "transparent"
-        radius: Theme.paddingMedium
-        border { width: 3; color: page.qrText !== "" ? "#7CFC00" : "white" }
-    }
-
-    Label {
-        anchors { top: qrFrame.bottom; topMargin: Theme.paddingMedium; horizontalCenter: qrFrame.horizontalCenter }
-        visible: page.qrMode && page.qrText === ""
-        text: page.qrMethod === "viewfinder" ? qsTr("Hold a QR code inside the square")
-                                              : qsTr("Hold a QR code inside the square (reading photos)")
-        color: "white"
-        font.pixelSize: Theme.fontSizeSmall
-        style: Text.Outline
-        styleColor: Qt.rgba(0, 0, 0, 0.6)
-    }
-
     // What the code says
     Rectangle {
         id: qrPanel
@@ -2667,8 +2636,11 @@ Page {
                 Button {
                     width: qrButtons.buttonWidth
                     preferredWidth: qrButtons.buttonWidth
-                    text: qsTr("Scan again")
-                    onClicked: page.qrText = ""
+                    text: qsTr("Close")
+                    onClicked: {
+                        page.qrDismissed = page.qrText
+                        page.qrText = ""
+                    }
                 }
             }
         }
