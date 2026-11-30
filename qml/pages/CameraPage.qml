@@ -753,7 +753,8 @@ Page {
 
     Timer {
         id: qrTimer
-        interval: 1000
+        // waits 4x the last scan's time (at least 1 s): scanning takes at most ~20% of the time
+        interval: Math.max(1000, 4 * page.qrMs)
         repeat: true
         running: page.qrMode && page.qrText === "" && page.status === PageStatus.Active
                  && Qt.application.state === Qt.ApplicationActive

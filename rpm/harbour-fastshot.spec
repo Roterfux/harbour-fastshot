@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    39
+Release:    40
 License:    GPLv3+
 BuildArch:  noarch
 Source0:    %{name}-%{version}.tar.bz2
@@ -49,6 +49,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Mon Nov 30 2026 FastShot contributors - 0.4.0-40
+- QR scan rate adapts: waits 4x the last scan's time (at least 1 s), so slow scans cost
+  less battery.
 * Mon Nov 30 2026 FastShot contributors - 0.4.0-39
 - QR codes are read all the time in photo mode (once a second, paused while shooting or
   enhancing); the QR button, square and hint are gone. A photo or Close hides the result.
