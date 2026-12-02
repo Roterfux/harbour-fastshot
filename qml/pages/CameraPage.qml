@@ -1066,11 +1066,8 @@ Page {
         pageStack.push(Qt.resolvedUrl("DocumentPage.qml"), {
             photo: path,
             run: function (fn, args, cb) { page.callPython(fn, args, cb) },
-            done: function (r) {
-                page.lastShot = r[0]
-                page.thumbSource = "file://" + r[0]
-                page.message = qsTr("Document saved as JPEG and PDF")
-            } })
+            // the corner thumbnail stays on the photo: the gallery shows only the camera folder
+            done: function (r) { page.message = qsTr("Document saved in Documents (JPEG and PDF)") } })
     }
 
     // Python is started only while the camera runs undisturbed (on top, active, for 1 s), never

@@ -11,4 +11,5 @@ OrganizationName=harbour
 ApplicationName=fastshot
 # Camera: the viewfinder and taking photos.
 # Pictures: save to Pictures/Camera and write the enhanced copies.
-Permissions=Camera;Pictures;Audio;Microphone
+# Documents: Document mode saves its JPEG + PDF there.
+Permissions=Camera;Pictures;Documents;Audio;Microphone

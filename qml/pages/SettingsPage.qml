@@ -45,7 +45,7 @@ Page {
                 description: page.cfg.enhanceMode === "auto"
                              ? qsTr("Every photo is measured and gets the effects it needs")
                              : page.cfg.enhanceMode === "document"
-                               ? qsTr("After a shot, set the page's corners; saves a clean page as JPEG and PDF")
+                               ? qsTr("After a shot, set the page's corners; saves a clean page as JPEG and PDF in Documents")
                                : ""
                 menu: ContextMenu {
                     MenuItem { text: qsTr("Off"); onClicked: page.cfg.enhanceMode = "off" }

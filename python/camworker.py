@@ -113,10 +113,12 @@ def doc_corners(path):
 
 
 def doc_scan(path, corners):
-    """Document mode: straighten + clean the page; [jpg, pdf] next to the photo, or ["", reason]."""
+    """Document mode: straighten + clean the page; [jpg, pdf] in ~/Documents, or ["", reason]."""
     import docscan
     try:
-        return docscan.scan(_plain(path), [float(c) for c in corners])
+        dest = os.path.join(os.path.expanduser("~"), "Documents")
+        os.makedirs(dest, exist_ok=True)
+        return docscan.scan(_plain(path), [float(c) for c in corners], dest)
     except Exception as e:          # shown in the app instead of a silent failure
         return ["", str(e)]
 

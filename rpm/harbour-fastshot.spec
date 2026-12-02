@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    41
+Release:    42
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,8 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Wed Dec 02 2026 FastShot contributors - 0.4.0-42
+- Document scans (JPEG + PDF) are saved in ~/Documents (new Sailjail permission Documents).
 * Wed Dec 02 2026 FastShot contributors - 0.4.0-41
 - Document mode (enhance picker): after a shot the page's corners are guessed and can be
   dragged; Save straightens the page, evens out shadows, makes the paper white and writes
