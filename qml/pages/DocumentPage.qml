@@ -1,6 +1,7 @@
 // FastShot - SPDX-License-Identifier: GPL-3.0-or-later
-// Document mode: after a shot, the page's corners are guessed and can be dragged; Save
-// straightens and cleans the page (docscan.py) and writes DOC_<name>.jpg and a PDF.
+// Document mode: after a shot, the page's corners are guessed and can be dragged; the page
+// can be turned. "Next page" keeps the straightened page and goes back to shoot the next;
+// "Finish" adds it and writes one PDF of all pages (docscan.py). Pages are DOC_*.jpg.
 import QtQuick 2.6
 import Sailfish.Silica 1.0
 
@@ -9,7 +10,9 @@ Page {
 
     property string photo: ""
     property var run: null          // function (fn, args, callback): the camera page's callPython
-    property var done: null         // function ([jpg, pdf]) after saving
+    property var done: null         // function (jpg, finish) after the page is saved
+    property int pageNumber: 1      // this page's number in the document
+    property int rotation90: 0      // clockwise turn of the page: 0, 90, 180, 270
     property var corners: [0.08, 0.08, 0.92, 0.08, 0.92, 0.92, 0.08, 0.92]   // tl, tr, br, bl
     property bool guessing: true
     property bool working: false
@@ -29,23 +32,23 @@ Page {
         corners = c
     }
 
-    function save() {
+    function save(finish) {
         working = true
         error = ""
-        run("camworker.doc_scan", [photo, corners], function (r) {
+        run("camworker.doc_page", [photo, corners, rotation90], function (r) {
             page.working = false
             if (!r || r[0] === "") {
                 page.error = qsTr("Could not save: %1").arg(r ? r[1] : "?")
                 return
             }
-            if (page.done) page.done(r)
+            if (page.done) page.done(r[0], finish)
             pageStack.pop()
         })
     }
 
     PageHeader {
         id: header
-        title: qsTr("Document")
+        title: qsTr("Document, page %1").arg(page.pageNumber)
         description: page.guessing ? qsTr("Looking for the page…") : qsTr("Drag the corners onto the page")
     }
 
@@ -53,6 +56,11 @@ Page {
         id: area
         anchors { top: header.bottom; bottom: buttons.top; left: parent.left; right: parent.right
                   margins: Theme.paddingLarge * 2 }
+        // Turning shows the page as it will be saved; handles keep working (mapToItem follows)
+        rotation: page.rotation90
+        scale: page.rotation90 % 180 === 0 ? 1
+               : Math.min(width / Math.max(1, height), height / Math.max(1, width))
+        Behavior on rotation { RotationAnimation { duration: 200; direction: RotationAnimation.Clockwise } }
 
         Image {
             id: img
@@ -152,14 +160,38 @@ Page {
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.paddingLarge
             Button {
+                text: qsTr("⟳ Turn")
+                enabled: !page.working
+                onClicked: page.rotation90 = (page.rotation90 + 90) % 360
+            }
+            Button {
                 text: qsTr("Whole photo")
                 enabled: !page.working
                 onClicked: page.corners = [0, 0, 1, 0, 1, 1, 0, 1]
             }
+        }
+
+        // The buttons share the width (two Silica buttons side by side are too wide otherwise)
+        Row {
+            id: saveRow
+            x: Theme.horizontalPageMargin
+            width: parent.width - 2 * Theme.horizontalPageMargin
+            spacing: Theme.paddingMedium
+            readonly property real buttonWidth: (width - spacing) / 2
+            readonly property bool ready: !page.working && !page.guessing && img.status === Image.Ready
             Button {
-                text: qsTr("Save")
-                enabled: !page.working && !page.guessing && img.status === Image.Ready
-                onClicked: page.save()
+                width: saveRow.buttonWidth
+                preferredWidth: saveRow.buttonWidth
+                text: qsTr("Next page")
+                enabled: saveRow.ready
+                onClicked: page.save(false)
+            }
+            Button {
+                width: saveRow.buttonWidth
+                preferredWidth: saveRow.buttonWidth
+                text: page.pageNumber > 1 ? qsTr("Finish (%1 pages)").arg(page.pageNumber) : qsTr("Finish")
+                enabled: saveRow.ready
+                onClicked: page.save(true)
             }
         }
     }

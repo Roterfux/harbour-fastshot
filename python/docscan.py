@@ -122,8 +122,25 @@ def _dist(p, q):
     return ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) ** 0.5
 
 
-def scan(path, corners, dest_dir=None):
-    """Cut out and straighten the page, colours unchanged. Returns [jpg, pdf], or ["", reason]."""
+def scan(path, corners, dest_dir=None, rotate=0):
+    """One page and its own PDF. Returns [jpg, pdf], or ["", reason]."""
+    jpg, why = scan_page(path, corners, dest_dir, rotate)
+    if not jpg:
+        return ["", why]
+    return [jpg, make_pdf([jpg])]
+
+
+def make_pdf(jpgs):
+    """One PDF of the page JPEGs, named after the first page. Returns its path."""
+    pages = [Image.open(j).convert("RGB") for j in jpgs]
+    pdf = os.path.splitext(jpgs[0])[0] + ".pdf"
+    pages[0].save(pdf, "PDF", resolution=PDF_DPI, save_all=True, append_images=pages[1:])
+    return pdf
+
+
+def scan_page(path, corners, dest_dir=None, rotate=0):
+    """Cut out and straighten the page, colours unchanged, turned clockwise by `rotate`
+    degrees (multiple of 90). Saves DOC_<name>.jpg; returns [jpg, ""] or ["", reason]."""
     try:
         im = _upright(path, "RGB")
     except OSError as e:
@@ -144,14 +161,14 @@ def scan(path, corners, dest_dir=None):
     except ValueError as e:
         return ["", str(e)]
     page = im.transform((ow, oh), Image.PERSPECTIVE, coeffs, Image.BICUBIC, fillcolor=(255, 255, 255))
+    if int(rotate) % 360:
+        page = page.rotate(-(int(rotate) % 360), expand=True)     # PIL turns counter-clockwise
 
     dest_dir = dest_dir or os.path.dirname(path)
     base = "DOC_" + os.path.splitext(os.path.basename(path))[0]
     jpg = _free(dest_dir, base, ".jpg")
-    pdf = os.path.splitext(jpg)[0] + ".pdf"
     page.save(jpg, "JPEG", quality=90, dpi=(PDF_DPI, PDF_DPI))
-    page.save(pdf, "PDF", resolution=PDF_DPI)
-    return [jpg, pdf]
+    return [jpg, ""]
 
 
 def _free(directory, base, ext):

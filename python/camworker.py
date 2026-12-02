@@ -112,14 +112,23 @@ def doc_corners(path):
     return docscan.find_corners(_plain(path))
 
 
-def doc_scan(path, corners):
-    """Document mode: straighten + clean the page; [jpg, pdf] in ~/Documents, or ["", reason]."""
+def doc_page(path, corners, rotate=0):
+    """Document mode: cut out + straighten one page into ~/Documents; [jpg, ""] or ["", reason]."""
     import docscan
     try:
         dest = os.path.join(os.path.expanduser("~"), "Documents")
         os.makedirs(dest, exist_ok=True)
-        return docscan.scan(_plain(path), [float(c) for c in corners], dest)
+        return docscan.scan_page(_plain(path), [float(c) for c in corners], dest, int(rotate))
     except Exception as e:          # shown in the app instead of a silent failure
+        return ["", str(e)]
+
+
+def doc_pdf(jpgs):
+    """Document mode: one PDF of the pages (named after the first); [pdf, ""] or ["", reason]."""
+    import docscan
+    try:
+        return [docscan.make_pdf([_plain(j) for j in jpgs]), ""]
+    except Exception as e:
         return ["", str(e)]
 
 

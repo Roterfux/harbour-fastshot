@@ -40,4 +40,14 @@ assert out.mode == "RGB"                             # colours kept
 r, g, b = out.resize((1, 1), Image.BOX).getpixel((0, 0))
 print("mean colour", (r, g, b))
 assert r > g > b                                     # the paper's warm tint survived (no grey)
+
+# Turned page + a two-page PDF
+j2, _ = docscan.scan_page(src, c, tmp, 90)
+turned = Image.open(j2)
+assert turned.size == (out.size[1], out.size[0]), turned.size
+pdf2 = docscan.make_pdf([jpg, j2])
+data = open(pdf2, "rb").read()
+assert data.count(b"/Type /Page\n") + data.count(b"/Type /Page ") + data.count(b"/Type/Page\n") >= 2 \
+    or data.count(b"/Page") - data.count(b"/Pages") >= 2, "PDF has fewer than 2 pages"
+print("turned page", turned.size, "two-page pdf", len(data) // 1024, "KB")
 print("DOCSCAN_OK", tmp)

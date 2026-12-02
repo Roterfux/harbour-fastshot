@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    44
+Release:    45
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Wed Dec 02 2026 FastShot contributors - 0.4.0-45
+- Document mode: several pages in one PDF ("Next page" / "Finish", or the pages pill on the
+  camera) and a Turn button that rotates the page in 90 degree steps.
 * Wed Dec 02 2026 FastShot contributors - 0.4.0-44
 - Fix: the always-on QR scanner never ran with enhancement Off (Python was not started).
 * Wed Dec 02 2026 FastShot contributors - 0.4.0-43

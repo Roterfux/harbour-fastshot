@@ -1061,14 +1061,33 @@ Page {
         }
     }
 
-    // Document mode (0.4.0-41): the shot opens the corner page; Save writes DOC_*.jpg + PDF
+    // Document mode (0.4.0-41, pages -45): the shot opens the corner page. "Next page" keeps the
+    // straightened page (DOC_*.jpg in Documents) in docPages; "Finish" or the pill on the camera
+    // writes one PDF of all of them. The corner thumbnail stays on the photo.
+    property var docPages: []
+
     function openDocument(path) {
         if (pageStack.depth > 1 || pageStack.busy) return      // a page is already open
         pageStack.push(Qt.resolvedUrl("DocumentPage.qml"), {
             photo: path,
+            pageNumber: docPages.length + 1,
             run: function (fn, args, cb) { page.callPython(fn, args, cb) },
-            // the corner thumbnail stays on the photo: the gallery shows only the camera folder
-            done: function (r) { page.message = qsTr("Document saved in Documents (JPEG and PDF)") } })
+            done: function (jpg, finish) {
+                page.docPages = page.docPages.concat([jpg])
+                if (finish) page.finishDocument()
+                else page.message = qsTr("Page %1 kept. Shoot the next page.").arg(page.docPages.length)
+            } })
+    }
+
+    function finishDocument() {
+        if (docPages.length === 0) return
+        var pages = docPages
+        docPages = []
+        callPython("camworker.doc_pdf", [pages], function (r) {
+            page.message = r && r[0] !== ""
+                ? qsTr("PDF with %n page(s) saved in Documents", "", pages.length)
+                : qsTr("PDF failed: %1").arg(r ? r[1] : "?")
+        })
     }
 
     // Python is started only while the camera runs undisturbed (on top, active, for 1 s), never
@@ -2300,6 +2319,30 @@ Page {
                     }
                 }
             }
+        }
+    }
+
+    // Document pages kept so far: tap to write the PDF now
+    Rectangle {
+        anchors { bottom: bottomBar.top; bottomMargin: Theme.paddingLarge; horizontalCenter: parent.horizontalCenter }
+        visible: page.docPages.length > 0 && cfg.enhanceMode === "document"
+        width: docLabel.width + 2 * Theme.paddingLarge
+        height: Theme.itemSizeSmall
+        radius: height / 2
+        color: docArea.pressed ? Theme.highlightBackgroundColor : Qt.rgba(0, 0, 0, 0.7)
+        border { width: 1; color: Qt.rgba(1, 1, 1, 0.6) }
+        Label {
+            id: docLabel
+            anchors.centerIn: parent
+            text: qsTr("%n page(s) · Finish PDF", "", page.docPages.length)
+            color: "white"
+            font.pixelSize: Theme.fontSizeMedium
+            font.bold: true
+        }
+        MouseArea {
+            id: docArea
+            anchors.fill: parent
+            onClicked: page.finishDocument()
         }
     }
 
