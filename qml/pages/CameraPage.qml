@@ -72,8 +72,9 @@ Page {
     // sometimes left the camera black or crashed the app (0.1.0-16 and earlier).
     readonly property bool cameraWanted: Qt.application.state === Qt.ApplicationActive
     readonly property bool onTop: pageStack.depth <= 1     // no settings page over the camera
-    // Python (and Pillow) is only needed to enhance photos, or once to find the photo folder
-    readonly property bool needPython: cfg.enhanceMode !== "off" || cfg.saveDir === "" || cfg.queueLeft > 0
+    // Python (and Pillow) is needed to enhance photos, to read QR codes (always on in photo mode
+    // since -39: with enhance Off it never started, so QR never scanned), or once for the folder
+    readonly property bool needPython: cfg.enhanceMode !== "off" || qrMode || cfg.saveDir === "" || cfg.queueLeft > 0
                                        || (cfg.burstHidden && cfg.burstDir === "")
     readonly property var flashModes: [Camera.FlashAuto, Camera.FlashOn, Camera.FlashOff]
     readonly property var flashNames: [qsTr("Auto"), qsTr("On"), qsTr("Off")]

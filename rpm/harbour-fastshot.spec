@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    43
+Release:    44
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,8 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Wed Dec 02 2026 FastShot contributors - 0.4.0-44
+- Fix: the always-on QR scanner never ran with enhancement Off (Python was not started).
 * Wed Dec 02 2026 FastShot contributors - 0.4.0-43
 - Document mode keeps the photo's colours: the page is only cut out and straightened
   (no more black-and-white cleaning).
