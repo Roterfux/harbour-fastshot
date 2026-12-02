@@ -106,6 +106,21 @@ def image_size(path):
         return [im.width, im.height]
 
 
+def doc_corners(path):
+    """Document mode: a guess of the page's corners (fractions of the upright photo)."""
+    import docscan
+    return docscan.find_corners(_plain(path))
+
+
+def doc_scan(path, corners):
+    """Document mode: straighten + clean the page; [jpg, pdf] next to the photo, or ["", reason]."""
+    import docscan
+    try:
+        return docscan.scan(_plain(path), [float(c) for c in corners])
+    except Exception as e:          # shown in the app instead of a silent failure
+        return ["", str(e)]
+
+
 TAG_SUBJECT_DISTANCE = 0x9206           # metres; 0 = unknown, 0xFFFFFFFF = infinity
 TAG_SUBJECT_DISTANCE_RANGE = 0xA40C     # 1 macro, 2 close view, 3 distant view
 FAR = 100000.0                          # stands for "infinity" (QML shows it as such)

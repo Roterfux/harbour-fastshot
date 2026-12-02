@@ -78,7 +78,7 @@ Page {
     readonly property var flashModes: [Camera.FlashAuto, Camera.FlashOn, Camera.FlashOff]
     readonly property var flashNames: [qsTr("Auto"), qsTr("On"), qsTr("Off")]
     readonly property var modeNames: ({ off: qsTr("Off"), auto: qsTr("Smart auto"), lowlight: qsTr("Low light"),
-                                        vivid: qsTr("Vivid"), subtle: qsTr("Subtle") })
+                                        vivid: qsTr("Vivid"), subtle: qsTr("Subtle"), document: qsTr("Document") })
 
     allowedOrientations: Orientation.Portrait
     backNavigation: false
@@ -88,7 +88,7 @@ Page {
         path: "/apps/harbour-fastshot"
         property bool front: false
         property int flash: 0               // index into flashModes
-        property string enhanceMode: "off"  // off, auto, lowlight, vivid, subtle
+        property string enhanceMode: "off"  // off, auto, lowlight, vivid, subtle, document
         property bool keepOriginal: true
         // Rotation corrections in degrees for devices whose camera reports its mounting
         // wrongly; set with e.g.  dconf write /apps/harbour-fastshot/viewfinderFix 90
@@ -1046,6 +1046,10 @@ Page {
 
     function queueEnhance(path) {
         if (cfg.enhanceMode === "off") return
+        if (cfg.enhanceMode === "document") {
+            openDocument(path)
+            return
+        }
         // the light sensor at the shot: smart auto's fallback when the photo has no exposure EXIF
         var job = [path, cfg.enhanceMode, cfg.keepOriginal, lux >= 0 ? lux : -1]
         if (pyReady) {
@@ -1054,6 +1058,19 @@ Page {
             waiting.push(job)
             requestPython()
         }
+    }
+
+    // Document mode (0.4.0-41): the shot opens the corner page; Save writes DOC_*.jpg + PDF
+    function openDocument(path) {
+        if (pageStack.depth > 1 || pageStack.busy) return      // a page is already open
+        pageStack.push(Qt.resolvedUrl("DocumentPage.qml"), {
+            photo: path,
+            run: function (fn, args, cb) { page.callPython(fn, args, cb) },
+            done: function (r) {
+                page.lastShot = r[0]
+                page.thumbSource = "file://" + r[0]
+                page.message = qsTr("Document saved as JPEG and PDF")
+            } })
     }
 
     // Python is started only while the camera runs undisturbed (on top, active, for 1 s), never
@@ -1944,6 +1961,7 @@ Page {
 
     // ------------------------------------------------------------------ live preview numbers
     readonly property bool livePreviewOn: cfg.livePreview && cfg.enhanceMode !== "off"
+                                          && cfg.enhanceMode !== "document"
     // Preset numbers without a photo to measure: no black/white point or white-balance change;
     // exposure becomes a mild gamma. Smart auto uses the last photo's measured numbers.
     readonly property var presetValues: ({
@@ -2261,7 +2279,7 @@ Page {
         z: 10
 
         Repeater {
-            model: ["off", "auto", "lowlight", "vivid", "subtle"]
+            model: ["off", "auto", "lowlight", "vivid", "subtle", "document"]
             delegate: Rectangle {
                 readonly property bool current: cfg.enhanceMode === modelData
                 width: Theme.itemSizeHuge * 2

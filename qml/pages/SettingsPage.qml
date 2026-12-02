@@ -9,7 +9,7 @@ Page {
     property string keysStatus: ""
     property string cameraInfo: ""
     property string gpuStatus: ""
-    readonly property var modes: ["off", "auto", "lowlight", "vivid", "subtle"]
+    readonly property var modes: ["off", "auto", "lowlight", "vivid", "subtle", "document"]
     readonly property var burstModes: ["single", "best", "stack", "superres", "hdr", "panorama"]
     readonly property var burstLabels: [qsTr("Single"), qsTr("Best of"), qsTr("Stack"),
                                         qsTr("Super-res"), qsTr("HDR"), qsTr("Panorama")]
@@ -44,13 +44,16 @@ Page {
                 currentIndex: Math.max(0, page.modes.indexOf(page.cfg.enhanceMode))
                 description: page.cfg.enhanceMode === "auto"
                              ? qsTr("Every photo is measured and gets the effects it needs")
-                             : ""
+                             : page.cfg.enhanceMode === "document"
+                               ? qsTr("After a shot, set the page's corners; saves a clean page as JPEG and PDF")
+                               : ""
                 menu: ContextMenu {
                     MenuItem { text: qsTr("Off"); onClicked: page.cfg.enhanceMode = "off" }
                     MenuItem { text: qsTr("Smart auto"); onClicked: page.cfg.enhanceMode = "auto" }
                     MenuItem { text: qsTr("Low light"); onClicked: page.cfg.enhanceMode = "lowlight" }
                     MenuItem { text: qsTr("Vivid"); onClicked: page.cfg.enhanceMode = "vivid" }
                     MenuItem { text: qsTr("Subtle"); onClicked: page.cfg.enhanceMode = "subtle" }
+                    MenuItem { text: qsTr("Document"); onClicked: page.cfg.enhanceMode = "document" }
                 }
             }
 

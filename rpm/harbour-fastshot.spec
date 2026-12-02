@@ -1,10 +1,11 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    40
+Release:    41
 License:    GPLv3+
-BuildArch:  noarch
+# Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
+%global debug_package %{nil}
 
 # UI (QtMultimedia, the camera backend and Nemo.Configuration ship with Sailfish OS itself)
 Requires:   sailfishsilica-qt5 >= 1.1.0
@@ -49,6 +50,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Wed Dec 02 2026 FastShot contributors - 0.4.0-41
+- Document mode (enhance picker): after a shot the page's corners are guessed and can be
+  dragged; Save straightens the page, evens out shadows, makes the paper white and writes
+  DOC_<name>.jpg plus a PDF. Package is now built for aarch64 only.
 * Mon Nov 30 2026 FastShot contributors - 0.4.0-40
 - QR scan rate adapts: waits 4x the last scan's time (at least 1 s), so slow scans cost
   less battery.
