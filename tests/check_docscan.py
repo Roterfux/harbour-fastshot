@@ -36,8 +36,8 @@ assert jpg and os.path.exists(jpg) and os.path.exists(pdf), (jpg, pdf)
 out = Image.open(jpg)
 print("page", out.size, "pdf", os.path.getsize(pdf) // 1024, "KB")
 assert abs(out.size[0] / out.size[1] - 1717 / 2510.0) < 0.05
-hist = out.histogram()
-white = sum(hist[240:]) / float(sum(hist))
-print("white share %.2f" % white)
-assert white > 0.6                                   # paper came out white despite the shadow
+assert out.mode == "RGB"                             # colours kept
+r, g, b = out.resize((1, 1), Image.BOX).getpixel((0, 0))
+print("mean colour", (r, g, b))
+assert r > g > b                                     # the paper's warm tint survived (no grey)
 print("DOCSCAN_OK", tmp)

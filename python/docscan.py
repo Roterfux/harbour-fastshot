@@ -2,13 +2,13 @@
 
 find_corners(): a guess of the page's four corners, from a small copy: the page is taken to be
 the biggest bright area around the middle of the photo. The user corrects the corners in the app.
-scan(): straightens the page (perspective), evens out shadows, makes paper white and text dark,
-and saves DOC_<name>.jpg plus a PDF next to the photo.
+scan(): cuts out and straightens the page (perspective), in the photo's own colours (0.4.0-43:
+the user found the white-paper/black-text look too harsh), and saves DOC_<name>.jpg plus a PDF.
 """
 
 import os
 
-from PIL import Image, ImageDraw, ImageFilter, ImageMath, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 SMALL = 320                      # side of the copy used to find the page
 MAX_SIDE = 3000                  # longest side of the saved page
@@ -122,23 +122,10 @@ def _dist(p, q):
     return ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2) ** 0.5
 
 
-def _clean(gray):
-    """Even out shadows (divide by the paper's brightness), then white paper, dark text."""
-    w, h = gray.size
-    small = gray.resize((max(8, w // 16), max(8, h // 16)), Image.BILINEAR)
-    small = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(3))
-    paper = small.resize((w, h), Image.BILINEAR)
-    run = getattr(ImageMath, "unsafe_eval", None) or ImageMath.eval
-    flat = run("convert(min(a * 245 / (b + 1), 255), 'L')", a=gray, b=paper)
-    flat = ImageOps.autocontrast(flat, cutoff=(1, 0))
-    flat = flat.point(lambda v: 255 if v > 225 else int(v * v / 225.0))   # whiter paper, darker ink
-    return flat.filter(ImageFilter.UnsharpMask(radius=2, percent=80, threshold=3))
-
-
 def scan(path, corners, dest_dir=None):
-    """Straighten and clean the page. Returns [jpg path, pdf path], or ["", reason]."""
+    """Cut out and straighten the page, colours unchanged. Returns [jpg, pdf], or ["", reason]."""
     try:
-        im = _upright(path, "L")
+        im = _upright(path, "RGB")
     except OSError as e:
         return ["", str(e)]
     if not corners or len(corners) != 8:
@@ -156,8 +143,7 @@ def scan(path, corners, dest_dir=None):
         coeffs = _perspective([(0, 0), (ow, 0), (ow, oh), (0, oh)], pts)
     except ValueError as e:
         return ["", str(e)]
-    page = im.transform((ow, oh), Image.PERSPECTIVE, coeffs, Image.BICUBIC, fillcolor=255)
-    page = _clean(page)
+    page = im.transform((ow, oh), Image.PERSPECTIVE, coeffs, Image.BICUBIC, fillcolor=(255, 255, 255))
 
     dest_dir = dest_dir or os.path.dirname(path)
     base = "DOC_" + os.path.splitext(os.path.basename(path))[0]
