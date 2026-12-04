@@ -2134,12 +2134,14 @@ Page {
         }
     }
 
-    Item {
+    Loader {
+        anchors.fill: parent
+        active: page.panoGuide
+        sourceComponent: Item {
         anchors.centerIn: parent
         width: page.deviceRotation % 180 ? parent.height : parent.width
         height: page.deviceRotation % 180 ? parent.width : parent.height
         rotation: -page.deviceRotation
-        visible: page.panoGuide
 
         Rectangle {                          // keep the horizon on this line while turning
             anchors.verticalCenter: parent.verticalCenter
@@ -2175,6 +2177,7 @@ Page {
                     color: page.panoTooFast ? "#ff5050" : "#50e070"
                 }
             }
+        }
         }
     }
 
@@ -2292,11 +2295,12 @@ Page {
     // Enhancement picker: opens from the enhance chip, one tap picks a mode
     property bool enhancePicker: false
 
-    Column {
+    Loader {
         anchors { top: topBar.bottom; topMargin: Theme.paddingMedium; horizontalCenter: parent.horizontalCenter }
-        visible: page.enhancePicker && !page.recording
-        spacing: Theme.paddingSmall
+        active: page.enhancePicker && !page.recording
         z: 10
+        sourceComponent: Column {
+        spacing: Theme.paddingSmall
 
         Repeater {
             model: ["off", "auto", "lowlight", "vivid", "subtle", "document"]
@@ -2323,12 +2327,14 @@ Page {
                 }
             }
         }
+        }
     }
 
     // Document pages kept so far: tap to write the PDF now
-    Rectangle {
+    Loader {
         anchors { bottom: bottomBar.top; bottomMargin: Theme.paddingLarge; horizontalCenter: parent.horizontalCenter }
-        visible: page.docPages.length > 0 && cfg.enhanceMode === "document"
+        active: page.docPages.length > 0 && cfg.enhanceMode === "document"
+        sourceComponent: Rectangle {
         width: docLabel.width + 2 * Theme.paddingLarge
         height: Theme.itemSizeSmall
         radius: height / 2
@@ -2347,12 +2353,14 @@ Page {
             anchors.fill: parent
             onClicked: page.finishDocument()
         }
+        }
     }
 
     // Recording: red dot and running time
-    Rectangle {
+    Loader {
         anchors { top: parent.top; topMargin: Theme.paddingLarge; horizontalCenter: parent.horizontalCenter }
-        visible: page.recording
+        active: page.recording
+        sourceComponent: Rectangle {
         width: recRow.width + 2 * Theme.paddingLarge
         height: Theme.itemSizeSmall
         radius: height / 2
@@ -2381,6 +2389,7 @@ Page {
                 font.pixelSize: Theme.fontSizeLarge
                 font.bold: true
             }
+        }
         }
     }
 
@@ -2639,12 +2648,18 @@ Page {
     }
 
     // What the code says
-    Rectangle {
-        id: qrPanel
-        visible: page.qrMode && page.qrText !== ""
+    // (0.4.0-47: hidden extras are Loaders, created only when shown, so the start builds less)
+    Loader {
+        active: page.qrMode && page.qrText !== ""
         anchors { left: parent.left; right: parent.right; bottom: bottomBar.top
                   leftMargin: Theme.horizontalPageMargin; rightMargin: Theme.horizontalPageMargin
                   bottomMargin: Theme.paddingLarge }
+        sourceComponent: qrPanelComponent
+    }
+    Component {
+    id: qrPanelComponent
+    Rectangle {
+        id: qrPanel
         height: qrColumn.height + 2 * Theme.paddingLarge
         radius: Theme.paddingMedium
         color: Qt.rgba(0, 0, 0, 0.8)
@@ -2707,5 +2722,6 @@ Page {
                 }
             }
         }
+    }
     }
 }
