@@ -76,6 +76,7 @@ Page {
     // since -39: with enhance Off it never started, so QR never scanned), or once for the folder
     readonly property bool needPython: cfg.enhanceMode !== "off" || qrMode || cfg.saveDir === "" || cfg.queueLeft > 0
                                        || (cfg.burstHidden && cfg.burstDir === "")
+                                       || (videoMode && cfg.streamVideo)
     readonly property var flashModes: [Camera.FlashAuto, Camera.FlashOn, Camera.FlashOff]
     readonly property var flashNames: [qsTr("Auto"), qsTr("On"), qsTr("Off")]
     readonly property var modeNames: ({ off: qsTr("Off"), auto: qsTr("Smart auto"), lowlight: qsTr("Low light"),
@@ -124,7 +125,11 @@ Page {
         // so videoBroken keeps recording off until "Try video again" in the settings.
         property bool videoArmed: false
         property bool videoBroken: false
-        property int burstN: 3                  // 2..5: how many frames per press
+        // Experimental (0.4.0-50): record from the preview stream (python/vfvideo.py);
+        // streamArmed is the same crash guard as videoArmed
+        property bool streamVideo: false
+        property bool streamArmed: false
+        property int burstN: 3                 // 2..5: how many frames per press
         property bool steadyShot: false
         property real steadyLimit: 6            // degrees per second that count as "steady"
         property bool raiseFocus: false
@@ -217,6 +222,11 @@ Page {
             cfg.videoArmed = false
             cfg.videoBroken = true
             message = qsTr("Video recording crashed the app on this phone (a Sailfish bug), so it stays off.")
+        }
+        if (cfg.streamArmed) {               // the preview-stream recording took the app down
+            cfg.streamArmed = false
+            cfg.streamVideo = false
+            message = qsTr("Preview-stream video crashed the app, so it was switched off (Settings, Experimental).")
         }
         if (lastShot !== "") showLastPhoto()
     }
@@ -978,6 +988,8 @@ Page {
         t.push("Video: mode " + (videoMode ? "video" : "photo") + ", " + videoSize.width + "x"
                + videoSize.height + ", recorder state " + camera.videoRecorder.recorderState
                + ", last " + (lastVideo || "none") + (videoError !== "" ? ", error: " + videoError : ""))
+        t.push("Preview-stream video (experimental): " + (cfg.streamVideo ? "on" : "off") + "; "
+               + (streamProbe || "not checked yet (needs the app's Python)"))
         t.push("  Press -> capture started: " + stat(lagStart))
         t.push("  Press -> photo taken: " + stat(lagTaken) + " (preview events: " + previewEvents + ")")
         t.push("  Press -> file saved: " + stat(lagSaved))
@@ -1179,6 +1191,7 @@ Page {
     Connections {
         target: cfg
         onSteadyShotChanged: if (cfg.steadyShot) page.createGyro()
+        onStreamVideoChanged: if (cfg.streamVideo) page.updateStreamProbe()
     }
 
     property bool deferredDone: false
@@ -1598,6 +1611,12 @@ Page {
                     n[key] = (n[key] || 0) + 1
                     page.lightCounts = n
                 })
+                setHandler("stream_error", function (error) {
+                    page.message = qsTr("Preview-stream video stopped: %1").arg(error)
+                    page.stopStreamVideo()
+                })
+                // GStreamer is loaded into Python only when the experimental option is on
+                importModule("vfvideo", function () { if (cfg.streamVideo) page.updateStreamProbe() })
                 importModule("camworker", function () {
                     python.call("camworker.warm_up", [], function () {})
                     python.call("camworker.camera_dir", [], function (dir) { cfg.saveDir = dir })
@@ -1660,6 +1679,7 @@ Page {
     // restart, the safe way on this phone. H.264 + AAC in MP4, saved to Pictures/Camera.
     readonly property bool videoMode: cfg.captureMode === "video"
     readonly property bool recording: camera.videoRecorder.recorderState === CameraRecorder.RecordingState
+                                      || streamRecording
     property string lastVideo: ""
     property string videoError: ""
     readonly property var videoSize: cfg.videoRes === "2160" ? Qt.size(3840, 2160)
@@ -1673,7 +1693,99 @@ Page {
         restartCamera()                     // captureMode changes while the camera is unloaded
     }
 
+    // ---- experimental: video from the preview stream (python/vfvideo.py, 0.4.0-50)
+    // The phone's recorder fails at its start (-22), the preview stream works: the app lets go
+    // of its camera (streamHold) and Python records droidcamsrc's preview into an MP4 with its
+    // own GStreamer pipeline. No picture on screen meanwhile. At most 1080p (the preview's size).
+    property bool streamRecording: false
+    property bool streamBusy: false     // starting or stopping
+    property bool streamHold: false     // the QML camera stays unloaded while Python has it
+    property real streamStart: 0
+    property int streamMs: 0
+    property string streamProbe: ""     // what the phone's GStreamer has (Camera info)
+
+    Timer {
+        interval: 500
+        repeat: true
+        running: page.streamRecording
+        onTriggered: page.streamMs = Date.now() - page.streamStart
+    }
+
+    function updateStreamProbe() {
+        if (pyReady) py.call("vfvideo.probe", [], function (t) { page.streamProbe = t })
+    }
+
+    function startStreamVideo() {
+        if (streamBusy || streamRecording) return
+        if (!pyReady) {
+            requestPython()
+            message = qsTr("Getting ready, tap again in a moment")
+            return
+        }
+        if (camera.cameraStatus !== Camera.ActiveStatus || restarting || cfg.saveDir === "") return
+        streamBusy = true
+        message = ""
+        videoError = ""
+        var name = "VID_" + Qt.formatDateTime(new Date(), "yyyyMMdd_hhmmss") + ".mp4"
+        streamJob = [cfg.saveDir + "/" + name, front ? 1 : 0, videoViewfinder.width, videoViewfinder.height,
+                     captureRotation(), true]
+        grabThumbnail()
+        cfg.streamArmed = true
+        if (typeof cfg.sync === "function") cfg.sync()   // on disk before the part that may crash
+        streamHold = true                                  // QML lets go of the camera
+        streamStartDelay.restart()
+    }
+
+    property var streamJob: []
+    Timer {
+        id: streamStartDelay
+        interval: 700                   // the camera must be closed before GStreamer opens it
+        onTriggered: py.call("vfvideo.start", page.streamJob, function (r) {
+            page.streamBusy = false
+            page.updateStreamProbe()
+            if (r && r[0] === "") {
+                page.streamStart = Date.now()
+                page.streamMs = 0
+                page.streamRecording = true
+                console.log("FastShot stream video: " + r[1])
+            } else {
+                cfg.streamArmed = false
+                page.streamHold = false
+                page.message = qsTr("Preview-stream video failed: %1").arg(r ? r[0] : "?")
+            }
+        })
+    }
+
+    function stopStreamVideo() {
+        if (!streamRecording || streamBusy) return
+        streamBusy = true
+        py.call("vfvideo.stop", [], function (r) {
+            page.streamBusy = false
+            page.streamRecording = false
+            cfg.streamArmed = false
+            streamRelease.restart()
+            if (r && r[0] !== "") {
+                page.lastVideo = r[0]
+                page.lastShot = r[0]               // tap the corner to play it
+                if (r[1] !== "") page.message = qsTr("Video saved, with a problem: %1").arg(r[1])
+            } else {
+                page.message = qsTr("Video not saved: %1").arg(r ? r[1] : "?")
+            }
+        })
+    }
+
+    Timer {
+        id: streamRelease
+        interval: 500                   // GStreamer's camera is closed: the viewfinder comes back
+        onTriggered: page.streamHold = false
+    }
+
     function toggleRecording() {
+        if (cfg.streamVideo || streamRecording) {
+            if (streamRecording) stopStreamVideo()
+            else startStreamVideo()
+            return
+        }
         if (recording) {
             camera.videoRecorder.stop()
             return
@@ -1776,7 +1888,7 @@ Page {
         // -1x-1 = the camera's default until matchViewfinder() has chosen one
         viewfinder.resolution: page.viewfinderSize
         imageCapture.resolution: page.videoMode ? page.videoSize : page.photoResolution
-        cameraState: page.restarting ? Camera.UnloadedState
+        cameraState: page.restarting || page.streamHold ? Camera.UnloadedState
                      : page.cameraWanted ? Camera.ActiveState
                      : (page.keepLoaded ? Camera.LoadedState : Camera.UnloadedState)
         flash.mode: page.videoMode ? Camera.FlashOff
@@ -2384,10 +2496,17 @@ Page {
                 }
             }
             Label {
-                text: page.formatDuration(camera.videoRecorder.duration)
+                text: page.formatDuration(page.streamRecording ? page.streamMs : camera.videoRecorder.duration)
                 color: "white"
                 font.pixelSize: Theme.fontSizeLarge
                 font.bold: true
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: page.streamRecording
+                text: qsTr("no preview")
+                color: "white"
+                font.pixelSize: Theme.fontSizeExtraSmall
             }
         }
         }
@@ -2518,7 +2637,7 @@ Page {
                 height: width
                 radius: page.recording ? Theme.paddingSmall : width / 2
                 color: shutterArea.pressed ? Theme.highlightColor
-                       : page.videoMode ? (cfg.videoBroken ? "#777777" : "#e53935")
+                       : page.videoMode ? (cfg.videoBroken && !cfg.streamVideo ? "#777777" : "#e53935")
                        : (camera.imageCapture.ready ? "white" : Qt.rgba(1, 1, 1, 0.5))
             }
             Label {

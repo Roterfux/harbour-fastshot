@@ -1,4 +1,6 @@
 // FastShot - SPDX-License-Identifier: GPL-3.0-or-later
+// 0.4.0-50: grouped by what you do: taking photos, focus and light, holding the shutter,
+// enhancing, video, speed, experimental.
 import QtQuick 2.6
 import Sailfish.Silica 1.0
 
@@ -37,7 +39,149 @@ Page {
 
             PageHeader { title: qsTr("Settings") }
 
-            SectionHeader { text: qsTr("Image processing") }
+            // ------------------------------------------------------------ taking photos
+            SectionHeader { text: qsTr("Taking photos") }
+
+            ComboBox {
+                label: qsTr("Photo format")
+                currentIndex: page.cfg.aspect === "16:9" ? 1 : 0
+                description: qsTr("Also switchable with the format button on the camera screen")
+                menu: ContextMenu {
+                    MenuItem { text: qsTr("4:3 (whole sensor, 12 MP)"); onClicked: page.cfg.aspect = "4:3" }
+                    MenuItem { text: qsTr("16:9 (wide, cropped)"); onClicked: page.cfg.aspect = "16:9" }
+                }
+            }
+
+            TextSwitch {
+                text: qsTr("Full-screen viewfinder")
+                checked: page.cfg.fullScreen
+                description: checked
+                    ? qsTr("The camera picture fills the whole screen. The photo shows a little more at the "
+                           + "sides than you see (less with 16:9).")
+                    : qsTr("The whole photo is shown, with black bars above and below.")
+                onCheckedChanged: page.cfg.fullScreen = checked
+            }
+
+            TextSwitch {
+                text: qsTr("Volume keys take photos")
+                checked: page.cfg.volumeKeys
+                description: {
+                    var d = qsTr("Vol+ and Vol- (and a camera key, if the phone has one) work as the shutter; "
+                                 + "hold for a burst.")
+                    if (page.keysStatus !== "" && page.keysStatus !== "ok")
+                        d += " " + qsTr("On this phone: %1.").arg(page.keysStatus)
+                    return d
+                }
+                onCheckedChanged: page.cfg.volumeKeys = checked
+            }
+
+            // ------------------------------------------------------------ focus and light
+            SectionHeader { text: qsTr("Focus and light") }
+
+            TextSwitch {
+                text: qsTr("Focus before each shot")
+                checked: page.cfg.focusBeforeShot
+                description: qsTr("Sharper close-ups and photos in poor light, but a single shot waits for "
+                                  + "focus (not in bright light, where continuous focus is enough). "
+                                  + "Bursts never wait.")
+                onCheckedChanged: page.cfg.focusBeforeShot = checked
+            }
+
+            TextSwitch {
+                text: qsTr("Focus while touching the shutter")
+                enabled: page.cfg.focusBeforeShot
+                checked: page.cfg.focusOnTouch
+                description: qsTr("Like half-pressing a camera button: focusing starts when you touch the "
+                                  + "shutter, the photo is taken when you let go. "
+                                  + "The volume keys still shoot at the press.")
+                onCheckedChanged: page.cfg.focusOnTouch = checked
+            }
+
+            ComboBox {
+                label: qsTr("Longest focus wait")
+                enabled: page.cfg.focusBeforeShot
+                currentIndex: page.cfg.focusWait <= 400 ? 0 : page.cfg.focusWait <= 800 ? 1 : 2
+                description: qsTr("After this the photo is taken even if the camera is not sure it is sharp. "
+                                  + "Camera info shows how long focusing really takes.")
+                menu: ContextMenu {
+                    MenuItem { text: qsTr("0.4 s"); onClicked: page.cfg.focusWait = 400 }
+                    MenuItem { text: qsTr("0.8 s"); onClicked: page.cfg.focusWait = 800 }
+                    MenuItem { text: qsTr("1.2 s"); onClicked: page.cfg.focusWait = 1200 }
+                }
+            }
+
+            TextSwitch {
+                text: qsTr("Focus when raised")
+                checked: page.cfg.raiseFocus
+                description: qsTr("Lifting the phone from lying flat into a shooting position focuses at once.")
+                onCheckedChanged: page.cfg.raiseFocus = checked
+            }
+
+            TextSwitch {
+                text: qsTr("Steady shot")
+                checked: page.cfg.steadyShot
+                description: qsTr("After the press the photo is taken the moment the phone stops shaking "
+                                  + "(at most 0.7 s later). Sharper, especially in poor light.")
+                onCheckedChanged: page.cfg.steadyShot = checked
+            }
+
+            ComboBox {
+                label: qsTr("Brightness")
+                currentIndex: page.cfg.evCompensation < -0.3 ? 0 : page.cfg.evCompensation > 1 ? 3
+                              : page.cfg.evCompensation > 0.3 ? 2 : 1
+                description: qsTr("Exposure correction. Brighter keeps more detail in dark scenes but "
+                                  + "lets bright areas burn out sooner.")
+                menu: ContextMenu {
+                    MenuItem { text: qsTr("Darker (-0.7 EV)"); onClicked: page.cfg.evCompensation = -0.7 }
+                    MenuItem { text: qsTr("Normal"); onClicked: page.cfg.evCompensation = 0 }
+                    MenuItem { text: qsTr("Brighter (+0.7 EV)"); onClicked: page.cfg.evCompensation = 0.7 }
+                    MenuItem { text: qsTr("Much brighter (+1.3 EV)"); onClicked: page.cfg.evCompensation = 1.3 }
+                }
+            }
+
+            // ------------------------------------------------------------ holding the shutter
+            SectionHeader { text: qsTr("Bursts and multi-shot") }
+
+            ComboBox {
+                id: burstModeBox
+                label: qsTr("One press takes")
+                currentIndex: Math.max(0, burstModes.indexOf(page.cfg.burstMode))
+                description: currentIndex === 0 ? qsTr("One photo. Hold the shutter for a burst.")
+                    : currentIndex === 1 ? qsTr("%1 photos, the sharpest is kept.").arg(page.cfg.burstN)
+                    : currentIndex === 2 ? qsTr("%1 photos, averaged for less noise.").arg(page.cfg.burstN)
+                    : currentIndex === 3 ? qsTr("%1 photos, upscaled to 2x and averaged for more detail.").arg(page.cfg.burstN)
+                    : currentIndex === 4 ? qsTr("%1 photos, merged with tone mapping for high dynamic range.").arg(page.cfg.burstN)
+                    : qsTr("Hold the shutter and turn slowly to the left or right. The photos are joined when you let go.")
+                menu: ContextMenu {
+                    Repeater {
+                        model: burstLabels
+                        MenuItem { text: modelData }
+                    }
+                }
+                onCurrentIndexChanged: page.cfg.burstMode = burstModes[currentIndex]
+            }
+            Slider {
+                visible: burstModeBox.currentIndex > 0 && burstModeBox.currentIndex < 5
+                width: parent.width
+                minimumValue: 2
+                maximumValue: 5
+                stepSize: 1
+                value: page.cfg.burstN
+                label: qsTr("Frames")
+                valueText: value
+                onValueChanged: page.cfg.burstN = value
+            }
+
+            TextSwitch {
+                text: qsTr("Bursts in a hidden folder first")
+                checked: page.cfg.burstHidden
+                description: qsTr("Burst photos are moved to Pictures/Camera when the burst ends, so the "
+                                  + "phone's media indexer does not slow the burst down.")
+                onCheckedChanged: page.cfg.burstHidden = checked
+            }
+
+            // ------------------------------------------------------------ enhancing
+            SectionHeader { text: qsTr("Enhancing") }
 
             ComboBox {
                 label: qsTr("Enhance photos")
@@ -71,7 +215,7 @@ Page {
                 enabled: page.cfg.enhanceMode !== "off"
                 checked: page.cfg.gpuEnhance
                 description: {
-                    var d = qsTr("Much faster (seconds instead of 10-30 s per photo) while FastShot is in front. "
+                    var d = qsTr("About a second per photo instead of many, while FastShot is in front. "
                                  + "In the background, or if the graphics chip cannot do it, the processor does it.")
                     if (page.gpuStatus !== "") d += " " + qsTr("On this phone: %1.").arg(page.gpuStatus)
                     return d
@@ -92,110 +236,20 @@ Page {
                 text: qsTr("Enhance only while charging")
                 enabled: page.cfg.enhanceMode !== "off"
                 checked: page.cfg.enhanceWhenCharging
-                description: qsTr("Photos wait until the phone is on the charger (with FastShot open).")
+                description: qsTr("Photos wait until the phone is on the charger (with FastShot open). "
+                                  + "Otherwise enhancing runs after each shot in the background; photos still "
+                                  + "waiting when the app is closed are done after the next start.")
                 onCheckedChanged: page.cfg.enhanceWhenCharging = checked
             }
 
-            Label {
-                x: Theme.horizontalPageMargin
-                width: parent.width - 2 * x
-                wrapMode: Text.Wrap
-                color: Theme.secondaryHighlightColor
-                font.pixelSize: Theme.fontSizeExtraSmall
-                text: qsTr("Enhancing runs after each shot in the background, at low priority, so the camera "
-                           + "stays fast. Photos still waiting when the app is closed are enhanced after the "
-                           + "next start.")
-            }
-
-            SectionHeader { text: qsTr("Camera") }
-
-            ComboBox {
-                label: qsTr("Photo format")
-                currentIndex: page.cfg.aspect === "16:9" ? 1 : 0
-                description: qsTr("Also switchable with the format button on the camera screen")
-                menu: ContextMenu {
-                    MenuItem { text: qsTr("4:3 (whole sensor, 12 MP)"); onClicked: page.cfg.aspect = "4:3" }
-                    MenuItem { text: qsTr("16:9 (wide, cropped)"); onClicked: page.cfg.aspect = "16:9" }
-                }
-            }
-
-            TextSwitch {
-                text: qsTr("Full-screen viewfinder")
-                checked: page.cfg.fullScreen
-                description: checked
-                    ? qsTr("The camera picture fills the whole screen. The photo shows a little more at the "
-                           + "sides than you see (less with 16:9).")
-                    : qsTr("The whole photo is shown, with black bars above and below.")
-                onCheckedChanged: page.cfg.fullScreen = checked
-            }
-
-            TextSwitch {
-                text: qsTr("Focus before each shot")
-                checked: page.cfg.focusBeforeShot
-                description: qsTr("Sharper close-ups and photos in poor light, but a single shot waits for "
-                                  + "focus. Off: the photo is taken at once with continuous focus. "
-                                  + "Bursts never wait.")
-                onCheckedChanged: page.cfg.focusBeforeShot = checked
-            }
-
-            TextSwitch {
-                text: qsTr("Focus while touching the shutter")
-                enabled: page.cfg.focusBeforeShot
-                checked: page.cfg.focusOnTouch
-                description: qsTr("Like half-pressing a camera button: focusing starts when you touch the "
-                                  + "shutter, the photo is taken when you let go, usually already sharp. "
-                                  + "The volume keys still shoot at the press.")
-                onCheckedChanged: page.cfg.focusOnTouch = checked
-            }
-
-            ComboBox {
-                label: qsTr("Longest focus wait")
-                enabled: page.cfg.focusBeforeShot
-                currentIndex: page.cfg.focusWait <= 400 ? 0 : page.cfg.focusWait <= 800 ? 1 : 2
-                description: qsTr("After this the photo is taken even if the camera is not sure it is sharp. "
-                                  + "Camera info shows how long focusing really takes.")
-                menu: ContextMenu {
-                    MenuItem { text: qsTr("0.4 s"); onClicked: page.cfg.focusWait = 400 }
-                    MenuItem { text: qsTr("0.8 s"); onClicked: page.cfg.focusWait = 800 }
-                    MenuItem { text: qsTr("1.2 s"); onClicked: page.cfg.focusWait = 1200 }
-                }
-            }
-
-            SectionHeader { text: qsTr("Low light") }
-
-            ComboBox {
-                label: qsTr("Brightness")
-                currentIndex: page.cfg.evCompensation < -0.3 ? 0 : page.cfg.evCompensation > 1 ? 3
-                              : page.cfg.evCompensation > 0.3 ? 2 : 1
-                description: qsTr("Exposure correction. Brighter keeps more detail in dark scenes but "
-                                  + "lets bright areas burn out sooner.")
-                menu: ContextMenu {
-                    MenuItem { text: qsTr("Darker (-0.7 EV)"); onClicked: page.cfg.evCompensation = -0.7 }
-                    MenuItem { text: qsTr("Normal"); onClicked: page.cfg.evCompensation = 0 }
-                    MenuItem { text: qsTr("Brighter (+0.7 EV)"); onClicked: page.cfg.evCompensation = 0.7 }
-                    MenuItem { text: qsTr("Much brighter (+1.3 EV)"); onClicked: page.cfg.evCompensation = 1.3 }
-                }
-            }
-
-            SectionHeader { text: qsTr("More") }
-
-            TextSwitch {
-                text: qsTr("Volume keys take photos")
-                checked: page.cfg.volumeKeys
-                description: {
-                    var d = qsTr("Vol+ and Vol- (and a camera key, if the phone has one) work as the shutter; "
-                                 + "hold for a burst.")
-                    if (page.keysStatus !== "" && page.keysStatus !== "ok")
-                        d += " " + qsTr("On this phone: %1.").arg(page.keysStatus)
-                    return d
-                }
-                onCheckedChanged: page.cfg.volumeKeys = checked
-            }
+            // ------------------------------------------------------------ video
+            SectionHeader { text: qsTr("Video") }
 
             ComboBox {
                 readonly property var values: ["720", "1080", "2160"]
-                label: qsTr("Video")
+                label: qsTr("Video size")
                 currentIndex: Math.max(0, values.indexOf(page.cfg.videoRes))
+                description: page.cfg.streamVideo ? qsTr("Preview-stream video records at most 1080p.") : ""
                 menu: ContextMenu {
                     MenuItem { text: "720p" }
                     MenuItem { text: "1080p" }
@@ -203,66 +257,26 @@ Page {
                 }
                 onCurrentIndexChanged: page.cfg.videoRes = values[currentIndex]
             }
-            Button {
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: page.cfg.videoBroken
-                text: qsTr("Try video again")
-                onClicked: page.cfg.videoBroken = false
-            }
             Label {
                 x: Theme.horizontalPageMargin
                 width: parent.width - 2 * Theme.horizontalPageMargin
-                visible: page.cfg.videoBroken
+                visible: page.cfg.videoBroken && !page.cfg.streamVideo
                 wrapMode: Text.Wrap
                 color: Theme.secondaryHighlightColor
                 font.pixelSize: Theme.fontSizeExtraSmall
-                text: qsTr("Recording is off: it crashed the app. On the Xperia 10 III the camera service crashes when a recording stops, because Sony's libswregistrationalgo.so is missing from /odm. Once it is installed (see the harbour-advanced-camera README), try again.")
+                text: qsTr("Normal recording is off: on this phone the camera's recorder fails to start (a "
+                           + "Sailfish bug) and once crashed the app. Try \"Video from the preview stream\" "
+                           + "under Experimental instead.")
+            }
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: page.cfg.videoBroken && !page.cfg.streamVideo
+                text: qsTr("Try normal video again")
+                onClicked: page.cfg.videoBroken = false
             }
 
-            ComboBox {
-                id: burstModeBox
-                label: qsTr("Multi-shot")
-                currentIndex: Math.max(0, burstModes.indexOf(page.cfg.burstMode))
-                description: currentIndex === 0 ? ""
-                    : currentIndex === 1 ? qsTr("Takes %1 photos per press and keeps the sharpest.").arg(page.cfg.burstN)
-                    : currentIndex === 2 ? qsTr("Takes %1 photos and averages them for less noise.").arg(page.cfg.burstN)
-                    : currentIndex === 3 ? qsTr("Takes %1 photos, upscales to 2x and averages for more detail.").arg(page.cfg.burstN)
-                    : currentIndex === 4 ? qsTr("Takes %1 photos and merges them with tone mapping for high dynamic range.").arg(page.cfg.burstN)
-                    : qsTr("Hold the shutter and turn slowly to the left or right. The photos are joined when you let go.")
-                menu: ContextMenu {
-                    Repeater {
-                        model: burstLabels
-                        MenuItem { text: modelData }
-                    }
-                }
-                onCurrentIndexChanged: page.cfg.burstMode = burstModes[currentIndex]
-            }
-            Slider {
-                visible: burstModeBox.currentIndex > 0 && burstModeBox.currentIndex < 5
-                width: parent.width
-                minimumValue: 2
-                maximumValue: 5
-                stepSize: 1
-                value: page.cfg.burstN
-                label: qsTr("Frames")
-                valueText: value
-                onValueChanged: page.cfg.burstN = value
-            }
-
-            TextSwitch {
-                text: qsTr("Steady shot")
-                checked: page.cfg.steadyShot
-                description: qsTr("After the press the photo is taken the moment the phone stops shaking "
-                                  + "(at most 0.7 s later). Sharper, especially in poor light.")
-                onCheckedChanged: page.cfg.steadyShot = checked
-            }
-
-            TextSwitch {
-                text: qsTr("Focus when raised")
-                checked: page.cfg.raiseFocus
-                description: qsTr("Lifting the phone from lying flat into a shooting position focuses at once.")
-                onCheckedChanged: page.cfg.raiseFocus = checked
-            }
+            // ------------------------------------------------------------ speed
+            SectionHeader { text: qsTr("Speed") }
 
             ComboBox {
                 label: qsTr("Stay ready after leaving")
@@ -276,20 +290,25 @@ Page {
                 }
             }
 
+            // ------------------------------------------------------------ experimental
+            SectionHeader { text: qsTr("Experimental") }
+
             TextSwitch {
-                text: qsTr("Release camera when switching")
-                checked: page.cfg.switchUnload
-                description: qsTr("Test option: the camera is closed before the other one is opened. "
-                                  + "Compare the times in Camera info with this off and on.")
-                onCheckedChanged: page.cfg.switchUnload = checked
+                text: qsTr("Video from the preview stream")
+                checked: page.cfg.streamVideo
+                description: qsTr("Records the camera's preview picture (up to 1080p, with sound if the phone "
+                                  + "has an AAC encoder) with FastShot's own recorder, bypassing the phone's "
+                                  + "broken one. The screen shows no picture while recording. If it crashes "
+                                  + "the app, it switches itself off. Camera info shows what was tried.")
+                onCheckedChanged: page.cfg.streamVideo = checked
             }
 
             TextSwitch {
-                text: qsTr("Bursts in a hidden folder first")
-                checked: page.cfg.burstHidden
-                description: qsTr("Burst photos are moved to Pictures/Camera when the burst ends, so the "
-                                  + "phone's media indexer does not slow the burst down.")
-                onCheckedChanged: page.cfg.burstHidden = checked
+                text: qsTr("Release camera when switching")
+                checked: page.cfg.switchUnload
+                description: qsTr("The camera is closed before the other one is opened. "
+                                  + "Compare the times in Camera info with this off and on.")
+                onCheckedChanged: page.cfg.switchUnload = checked
             }
 
             Label {
@@ -298,8 +317,8 @@ Page {
                 wrapMode: Text.Wrap
                 color: Theme.secondaryHighlightColor
                 font.pixelSize: Theme.fontSizeExtraSmall
-                text: qsTr("Photos are saved to Pictures/Camera. Tap the viewfinder to focus on a point, "
-                           + "hold the shutter for a burst.")
+                text: qsTr("Photos and videos are saved to Pictures/Camera. Tap the viewfinder to focus on a "
+                           + "point, hold the shutter for a burst.")
             }
         }
 
