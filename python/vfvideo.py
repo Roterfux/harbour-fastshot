@@ -8,7 +8,9 @@ microphone if an AAC encoder is there. QML releases its camera before start() an
 back after stop(). Nothing here was run on the phone when it was written: start() tries
 several pipeline variants and remembers the first that plays.
 """
+import glob
 import os
+import tempfile
 import threading
 import time
 
@@ -63,7 +65,7 @@ def probe():
     except Exception as exc:
         return "GStreamer not usable from Python: %s" % exc
     parts = []
-    for n in ("droidcamsrc", "droidvenc", "x264enc", "mp4mux", "h264parse", "pulsesrc"):
+    for n in ("droidcamsrc", "droidvenc", "x264enc", "mp4mux", "h264parse", "pulsesrc", "jpegenc"):
         parts.append("%s %s" % (n, "yes" if _have(n) else "no"))
     parts.append("aac " + (_first(AAC) or "none"))
     text = ", ".join(parts)
@@ -77,8 +79,26 @@ def probe():
 AAC = ("droidaenc", "avenc_aac", "voaacenc", "fdkaacenc", "faac")
 
 
-def _variants(device, w, h, audio):
-    """(name, pipeline text without the file sink) in the order they are tried."""
+PREVIEW_FPS = 5
+
+
+def preview_pattern():
+    return os.path.join(tempfile.gettempdir(), "fastshot-preview-%05d.jpg")
+
+
+def _preview_branch(w, h):
+    """A small copy for the screen (0.4.0-51): QML cannot show our pipeline directly, so a few
+    JPEGs a second go to /tmp and QML shows the newest. Needs plain (not droid-memory) frames."""
+    pw, ph = max(2, (w // 4) & ~1), max(2, (h // 4) & ~1)
+    return ("queue leaky=downstream max-size-buffers=1 ! videorate drop-only=true ! videoscale ! "
+            "videoconvert ! video/x-raw,format=I420,width=%d,height=%d,framerate=%d/1 ! "
+            "jpegenc quality=70 ! multifilesink name=pv location=\"%s\" post-messages=true max-files=4 "
+            % (pw, ph, PREVIEW_FPS, preview_pattern()))
+
+
+def _variants(device, w, h, audio, preview=False):
+    """(name, pipeline text without the file sink) in the order they are tried: with a preview
+    first (when wanted), then the same without."""
     venc = []
     if _have("droidvenc"):
         venc.append(("droidvenc", "droidvenc name=venc"))
@@ -91,20 +111,26 @@ def _variants(device, w, h, audio):
         ("any", ""),
     ]
     aenc = _first(AAC) if audio else ""
+    can_preview = preview and _have("jpegenc") and _have("multifilesink") and _have("videoscale")
     out = []
     for mode in (2, 1):                        # 2 = video mode, 1 = image mode
         for cname, cap in caps:
             for vname, vtext in venc:
                 if vname == "x264enc" and cname == "droidmem":
                     continue                   # software encoder cannot read the droid buffers
-                video = ("droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %squeue ! %s ! "
-                         "h264parse name=parse ! queue ! mux. " % (device, mode, cap, vtext))
-                name = "mode %d, %s caps, %s" % (mode, cname, vname)
-                if aenc:
-                    audio_part = ("pulsesrc ! queue ! audioconvert ! audioresample ! %s ! queue ! mux. "
-                                  % aenc)
-                    out.append((name + ", " + aenc, video + audio_part))
-                out.append((name + ", no sound", video))
+                src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %s" % (device, mode, cap)
+                enc = "queue ! %s ! h264parse name=parse ! queue ! mux. " % vtext
+                looks = [(False, src + enc)]
+                if can_preview and cname != "droidmem":   # droid memory cannot be scaled here
+                    looks.insert(0, (True, src + "tee name=t t. ! " + enc + "t. ! " + _preview_branch(w, h)))
+                for pv, video in looks:
+                    name = "mode %d, %s caps, %s%s" % (mode, cname, vname, ", preview" if pv else "")
+                    if aenc:
+                        audio_part = ("pulsesrc ! queue ! audioconvert ! audioresample ! %s ! queue ! mux. "
+                                      % aenc)
+                        out.append((name + ", " + aenc, video + audio_part))
+                    out.append((name + ", no sound", video))
+    out.sort(key=lambda v: 0 if ", preview" in v[0] else 1)     # stable: the rest keeps its order
     return out
 
 
@@ -160,15 +186,23 @@ def _tag_rotation(pipe, rotation):
 
 
 def _watch(pipe):
-    """Reports an error while recording (QML then stops and takes its camera back)."""
+    """Passes each new preview picture to QML ("stream_preview") and reports an error while
+    recording (QML then stops and takes its camera back)."""
     Gst = _gst()
     bus = pipe.get_bus()
     while True:
         with _lock:
             if _rec["pipe"] is not pipe:
                 return
-        msg = bus.timed_pop_filtered(300 * Gst.MSECOND, Gst.MessageType.ERROR)
+        msg = bus.timed_pop_filtered(300 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.ELEMENT)
         if msg is None:
+            continue
+        if msg.type == Gst.MessageType.ELEMENT:
+            s = msg.get_structure()
+            if s is not None and s.get_name() == "GstMultiFileSink":
+                name = s.get_string("filename")
+                if name:
+                    _send("stream_preview", name)
             continue
         err, _ = msg.parse_error()
         with _lock:
@@ -179,8 +213,17 @@ def _watch(pipe):
         return
 
 
-def start(path, device, width, height, rotation=0, audio=True):
-    """Start recording to `path`. Returns ["", variant] on success, [error, ""] otherwise."""
+def _clear_previews():
+    for f in glob.glob(preview_pattern().replace("%05d", "*")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+
+def start(path, device, width, height, rotation=0, audio=True, preview=True):
+    """Start recording to `path`. Returns ["", variant] on success, [error, ""] otherwise.
+    The variant's name contains "preview" when small pictures for the screen are coming."""
     with _lock:
         if _rec["pipe"] is not None:
             return ["already recording", ""]
@@ -192,7 +235,8 @@ def start(path, device, width, height, rotation=0, audio=True):
     if not _have("droidcamsrc") or not _have("mp4mux") or not _have("h264parse"):
         _last["error"] = "missing GStreamer parts (" + probe() + ")"
         return [_last["error"], ""]
-    variants = _variants(int(device), int(width), int(height), bool(audio))
+    _clear_previews()
+    variants = _variants(int(device), int(width), int(height), bool(audio), bool(preview))
     if not variants:
         _last["error"] = "no H.264 encoder"
         return [_last["error"], ""]
@@ -255,6 +299,7 @@ def stop():
         elif msg.type == Gst.MessageType.ERROR:
             err = msg.parse_error()[0].message
     pipe.set_state(Gst.State.NULL)
+    _clear_previews()
     ok = os.path.exists(path) and os.path.getsize(path) > 0
     if not ok:
         return ["", err or "no file was written"]

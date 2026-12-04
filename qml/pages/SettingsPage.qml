@@ -246,13 +246,16 @@ Page {
             SectionHeader { text: qsTr("Video") }
 
             ComboBox {
-                readonly property var values: ["720", "1080", "2160"]
+                readonly property var values: ["720", "1080", "1440", "2160"]
                 label: qsTr("Video size")
                 currentIndex: Math.max(0, values.indexOf(page.cfg.videoRes))
-                description: page.cfg.streamVideo ? qsTr("Preview-stream video records at most 1080p.") : ""
+                description: page.cfg.streamVideo
+                             ? qsTr("Preview-stream video: 1440 (4:3) is its biggest; 4K records as 1080p.")
+                             : qsTr("1440 (4:3) is meant for preview-stream video.")
                 menu: ContextMenu {
                     MenuItem { text: "720p" }
                     MenuItem { text: "1080p" }
+                    MenuItem { text: qsTr("1440 (4:3, 1920×1440)") }
                     MenuItem { text: "4K" }
                 }
                 onCurrentIndexChanged: page.cfg.videoRes = values[currentIndex]

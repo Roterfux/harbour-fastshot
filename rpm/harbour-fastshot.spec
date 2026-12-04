@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    50
+Release:    51
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,9 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Fri Dec 04 2026 FastShot contributors - 0.4.0-51
+- Preview-stream video shows a small picture about 5 times a second while recording (when
+  the phone gives plain frames), and can record 1920x1440 (4:3, new video size).
 * Fri Dec 04 2026 FastShot contributors - 0.4.0-50
 - Experimental: video from the preview stream (own GStreamer recorder, up to 1080p, no
   picture on screen while recording), for phones whose camera recorder fails to start.

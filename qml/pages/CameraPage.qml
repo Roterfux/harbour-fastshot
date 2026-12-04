@@ -129,6 +129,7 @@ Page {
         // streamArmed is the same crash guard as videoArmed
         property bool streamVideo: false
         property bool streamArmed: false
+        property int streamPreviewFix: 0        // extra turn of that preview (dconf), if it is wrong
         property int burstN: 3                 // 2..5: how many frames per press
         property bool steadyShot: false
         property real steadyLimit: 6            // degrees per second that count as "steady"
@@ -1611,6 +1612,9 @@ Page {
                     n[key] = (n[key] || 0) + 1
                     page.lightCounts = n
                 })
+                setHandler("stream_preview", function (file) {
+                    if (page.streamRecording) page.streamFrame = "file://" + file
+                })
                 setHandler("stream_error", function (error) {
                     page.message = qsTr("Preview-stream video stopped: %1").arg(error)
                     page.stopStreamVideo()
@@ -1683,9 +1687,12 @@ Page {
     property string lastVideo: ""
     property string videoError: ""
     readonly property var videoSize: cfg.videoRes === "2160" ? Qt.size(3840, 2160)
+                                   : cfg.videoRes === "1440" ? Qt.size(1920, 1440)
                                    : cfg.videoRes === "720" ? Qt.size(1280, 720) : Qt.size(1920, 1080)
-    // both are in this phone's viewfinder list (Camera info)
-    readonly property var videoViewfinder: videoSize.height <= 720 ? Qt.size(1280, 720) : Qt.size(1920, 1080)
+    // all in this phone's viewfinder list (Camera info); 1920x1440 (4:3, 0.4.0-51) is the biggest
+    // the preview stream gives, so preview-stream video uses it, 4K becomes 1080p there
+    readonly property var videoViewfinder: videoSize.height <= 720 ? Qt.size(1280, 720)
+                                         : videoSize.height === 1440 ? Qt.size(1920, 1440) : Qt.size(1920, 1080)
 
     function switchMode() {
         if (recording) return
@@ -1703,6 +1710,10 @@ Page {
     property real streamStart: 0
     property int streamMs: 0
     property string streamProbe: ""     // what the phone's GStreamer has (Camera info)
+    // 0.4.0-51: a small picture about 5 times a second while recording (newest JPEG from
+    // vfvideo's preview branch); turned like the photo, plus streamPreviewFix if that is wrong
+    property string streamFrame: ""
+    property int streamRotation: 0
 
     Timer {
         interval: 500
@@ -1727,8 +1738,11 @@ Page {
         message = ""
         videoError = ""
         var name = "VID_" + Qt.formatDateTime(new Date(), "yyyyMMdd_hhmmss") + ".mp4"
+        streamRotation = captureRotation()
+        streamFrame = ""
         streamJob = [cfg.saveDir + "/" + name, front ? 1 : 0, videoViewfinder.width, videoViewfinder.height,
-                     captureRotation(), true]
+                     streamRotation, true, true]
+        message = qsTr("Starting the recorder… the first time it tries several ways, this can take a while")
         grabThumbnail()
         cfg.streamArmed = true
         if (typeof cfg.sync === "function") cfg.sync()   // on disk before the part that may crash
@@ -1744,6 +1758,7 @@ Page {
             page.streamBusy = false
             page.updateStreamProbe()
             if (r && r[0] === "") {
+                page.message = ""
                 page.streamStart = Date.now()
                 page.streamMs = 0
                 page.streamRecording = true
@@ -1762,6 +1777,7 @@ Page {
         py.call("vfvideo.stop", [], function (r) {
             page.streamBusy = false
             page.streamRecording = false
+            page.streamFrame = ""
             cfg.streamArmed = false
             streamRelease.restart()
             if (r && r[0] !== "") {
@@ -2049,11 +2065,27 @@ Page {
             orientation: ((cfg.viewfinderFix % 360) + 360) % 360
         }
 
+        // Preview-stream recording: the camera is in Python's hands, the picture comes as small
+        // JPEGs (loaded at once: they are tiny, and an async load would flicker)
+        Image {
+            readonly property int turn: ((page.streamRotation + cfg.streamPreviewFix) % 360 + 360) % 360
+            anchors.centerIn: viewfinder
+            visible: page.streamRecording && page.streamFrame !== ""
+            source: visible ? page.streamFrame : ""
+            asynchronous: false
+            cache: false
+            smooth: true
+            rotation: turn
+            width: turn % 180 === 0 ? viewfinder.width : viewfinder.height
+            height: turn % 180 === 0 ? viewfinder.height : viewfinder.width
+            fillMode: cfg.fullScreen ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+        }
+
         // Live preview of the enhancement: the viewfinder through the same shader as the photos,
         // with the numbers of the last smart-auto photo (or the chosen preset).
         Loader {
             anchors.fill: viewfinder
-            active: page.livePreviewOn
+            active: page.livePreviewOn && !page.streamHold     // would cover the stream's preview
             sourceComponent: Item {
                 ShaderEffectSource {
                     id: liveSource
@@ -2503,7 +2535,7 @@ Page {
             }
             Label {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: page.streamRecording
+                visible: page.streamRecording && page.streamFrame === ""
                 text: qsTr("no preview")
                 color: "white"
                 font.pixelSize: Theme.fontSizeExtraSmall
