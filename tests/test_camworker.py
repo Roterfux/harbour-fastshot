@@ -117,7 +117,7 @@ class CamWorkerTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(d, "Q_enhanced.jpg")))
             self.assertFalse(os.path.exists(os.path.join(self.qdir, camworker.QUEUE_FILE)))
 
-    def test_noisy_night_photo_goes_to_processor(self):
+    def test_noisy_night_photo_stays_on_gpu(self):
         from PIL.TiffImagePlugin import IFDRational
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "N.jpg")
@@ -133,8 +133,12 @@ class CamWorkerTest(unittest.TestCase):
             camworker.set_options({"gpu": True, "gpu_available": True})
             camworker.queue_photo(src, "auto")
             self.wait_idle()
-            self.assertFalse(any(e[0] == "gpu_job" for e in self.events))
-            self.assertTrue(any(e[0] == "noisy_on_cpu" for e in self.events))
+            jobs = [e for e in self.events if e[0] == "gpu_job"]       # 0.4.0-48: no longer the CPU
+            self.assertEqual(len(jobs), 1)
+            params = jobs[0][3]
+            self.assertGreater(params["denoise"], 0.4)
+            self.assertTrue(0 < params["floor"] < 0.2)                 # grain level for the shader
+            self.assertEqual(params["lens"], 1.0)
             self.assertTrue(os.path.exists(os.path.join(d, "N_enhanced.jpg")))
             self.assertFalse(camworker.set_options({})["gpu_broken"])     # the GPU stays usable
 

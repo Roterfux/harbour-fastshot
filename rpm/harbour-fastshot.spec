@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    47
+Release:    48
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,12 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Fri Dec 04 2026 FastShot contributors - 0.4.0-48
+- Noisy (night) photos are enhanced on the GPU too: the shader's grain smoothing now works
+  like the processor's (measured against the photo's own grain level).
+- GPU photos also get local tone mapping and vignette correction, as on the processor.
+- Processor path about 25 % faster (colour-fringe fix dropped, shadow colour and saturation
+  done on smaller or already split planes). Camera info shows the last GPU photo's time.
 * Fri Dec 04 2026 FastShot contributors - 0.4.0-47
 - Faster start: the enhance picker, panorama guide, recording and document pills and the QR
   result panel are created only when they are shown.

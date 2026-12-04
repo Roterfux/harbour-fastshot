@@ -378,18 +378,26 @@ def _auto(enh, full, path, lux, tags=None):
     return resolved
 
 
-# From this much noise reduction on, the processor does the photo even when the graphics chip is
-# on: the shader only approximates the noise filter, and on the phone it left a dim kitchen as
-# grainy as the original while the processor's filter cleaned it (photos of 2026-11-11).
-NOISY_DENOISE = 45
+# Until 0.4.0-47 photos from denoise 45 on went to the processor: the shader left a dim kitchen
+# as grainy as the original (photos of 2026-11-11). 0.4.0-48: the shader's flat smoothing now
+# works like _smooth_flat (blotch size, measured against the photo's own grain level "floor"),
+# so noisy photos stay on the graphics chip too.
 
 
 def _produce_gpu(enh, path, mode, out_dir, resolved, full=None):
+    noisy = resolved.get("denoise", 0) > 40           # the shader's flat smoothing is on
     if full is not None:
         params = enh.gpu_params(full, resolved)       # measured at full resolution
+        if noisy:
+            params["floor"] = enh.flat_floor(full, full.size)
     else:
-        small, _, _, _ = enh._open_oriented(path, 512)
+        # the grain is measured at 1/4 size: then the photo is opened at 1/2 (JPEG draft)
+        small, _, _, _ = enh._open_oriented(path, 750 if noisy else 512)
         params = enh.gpu_params(small, resolved)
+        if noisy:
+            from PIL import Image
+            with Image.open(path) as im:
+                params["floor"] = enh.flat_floor(small, im.size)
     params["mode"] = mode
     params["settings"] = {k: int(v) for k, v in resolved.items() if k in enh.KEYS}
 
@@ -409,8 +417,10 @@ def _produce_gpu(enh, path, mode, out_dir, resolved, full=None):
             raise GpuFailed(wait["reason"] or "the GPU renderer failed")
         from PIL import Image
         with Image.open(wait["file"]) as im:
-            out = im.convert("RGB")
-        if max(hi for _, hi in out.getextrema()) < 8:
+            im.load()
+            out = im if im.mode == "RGB" else im.convert("RGB")   # no extra full-size copy
+        check = out.resize((max(1, out.size[0] // 16), max(1, out.size[1] // 16)), Image.NEAREST)
+        if max(hi for _, hi in check.getextrema()) < 8:
             raise GpuFailed("the GPU result is black")
         exif, icc = enh.read_metadata(path)
         return enh.save_result(out, path, out_dir, exif, icc)
@@ -437,11 +447,6 @@ def _produce(path, mode, out_dir, lux=None):
         resolved = _auto(enh, full, path, lux, tags)
     else:
         resolved = settings
-    if use_gpu and resolved.get("denoise", 0) >= NOISY_DENOISE:
-        print("FastShot: %s is noisy (denoise %s): enhanced on the processor" % (
-            os.path.basename(path), resolved.get("denoise")))
-        _send("noisy_on_cpu", os.path.basename(path))
-        use_gpu = False
     if use_gpu:
         try:
             out = _produce_gpu(enh, path, mode, out_dir, resolved, full)

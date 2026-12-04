@@ -935,8 +935,7 @@ Page {
         var lc = []
         for (var sc in lightCounts) lc.push(sc + " " + lightCounts[sc])
         t.push("Smart auto light: last " + (lastLight || "none yet (needs Enhance: Smart auto)")
-               + (lc.length ? "; this session " + lc.join(", ") : "")
-               + "; noisy photos done on the processor: " + noisyOnCpu)
+               + (lc.length ? "; this session " + lc.join(", ") : ""))
         t.push("Light sensor: "
                + (lux >= 0 ? Math.round(lux) + " lux" : (lightSensor ? "no reading yet" : "no sensor"))
                + (dark ? " (dark)" : "")
@@ -969,6 +968,7 @@ Page {
         }
         t.push("  Steady-shot waits: " + stat(steadyWaits) + "; raise-to-focus: " + raiseFocusCount)
         t.push("  GPU enhancement: " + (cfg.gpuEnhance ? "on" : "off") + ", " + gpuJobsDone + " photos"
+               + (gpuLastMs > 0 ? ", last took " + gpuLastMs + " ms on the GPU" : "")
                + (gpuStatus !== "" ? ", " + gpuStatus : "") + (waitingForCharger ? ", waiting for the charger" : ""))
         t.push("  Back to app -> camera running: " + (resumeMs >= 0 ? resumeMs + " (from " + resumeFrom + ")"
                                                                       : "no data yet"))
@@ -1466,6 +1466,7 @@ Page {
     // Only while the app is in front (no rendering in the background): otherwise Python uses
     // the CPU. If the result is unusable (e.g. black), Python stops using the GPU for good.
     property int gpuJobsDone: 0
+    property int gpuLastMs: 0           // load + render + save of the last GPU photo (Camera info)
     property string gpuStatus: ""
     property bool waitingForCharger: false
     property var gpuJob: null
@@ -1514,6 +1515,7 @@ Page {
         var started = gpuEffect.grabToImage(function (result) {
             if (page.gpuJob !== job) return
             var ok = result.saveToFile(job.out)
+            page.gpuLastMs = Date.now() - job.started
             console.log("FastShot GPU: " + gpuArea.width + "x" + gpuArea.height + " in "
                         + (Date.now() - job.started) + " ms, saved " + ok)
             page.finishGpuJob(ok ? job.out : "", ok ? "" : "the result could not be saved")
@@ -1582,7 +1584,6 @@ Page {
                     page.runGpuJob(jobId, src, params, out)
                 })
                 setHandler("gpu_used", function (name) { page.gpuJobsDone += 1 })
-                setHandler("noisy_on_cpu", function (name) { page.noisyOnCpu += 1 })
                 setHandler("gpu_broken", function (reason) {
                     page.gpuStatus = qsTr("not usable on this phone: %1").arg(reason)
                     console.warn("FastShot: GPU enhancement off: " + reason)
@@ -1630,7 +1631,6 @@ Page {
     property real lux: -1
     property string lastLight: ""       // light scene smart auto chose for the last photo
     property var lightCounts: ({})      // how often each scene was chosen this session
-    property int noisyOnCpu: 0          // noisy photos the processor did although the GPU is on
     property bool dark: false
     // 0.4.0-46: in good light continuous focus already keeps the picture sharp, so "Focus before
     // each shot" skips its extra search there (the search sometimes took up to the full wait)

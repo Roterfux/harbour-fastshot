@@ -105,19 +105,20 @@ def _denoise(img, amount):
     radius = max(0.6, (2.0 + 8.0 * amount) * scale / 4)
 
     def smooth(plane):
-        return plane.resize(small, BOX).filter(
-            ImageFilter.GaussianBlur(max(radius, 0.8))
-        ).resize((w, h), BILINEAR)
+        return plane.resize(small, BOX).filter(ImageFilter.GaussianBlur(max(radius, 0.8)))
 
     cb, cr = smooth(cb), smooth(cr)
 
-    # 2. less colour in the deep shadows (below ~25 % brightness, fully at ~8 %)
+    # 2. less colour in the deep shadows (below ~25 % brightness, fully at ~8 %); done at 1/4
+    #    size like the colour planes (0.4.0-48: two full-size composites less)
     k = 0.7 * amount
     if k > 0:
-        dark = y.point(lambda v: int(255 * k * max(0.0, min(1.0, (64 - v) / 44.0))))
-        neutral = Image.new("L", (w, h), 128)
+        lut = [int(255 * k * max(0.0, min(1.0, (64 - v) / 44.0))) for v in range(256)]
+        dark = y.resize(small, BOX).point(lut)
+        neutral = Image.new("L", small, 128)
         cb = Image.composite(neutral, cb, dark)
         cr = Image.composite(neutral, cr, dark)
+    cb, cr = cb.resize((w, h), BILINEAR), cr.resize((w, h), BILINEAR)
 
     # brightness: a box blur blended in (the blend factor keeps it subtle at low amounts)
     med = y.filter(ImageFilter.BoxBlur(1))
@@ -282,7 +283,8 @@ def _vignette_correct(img):
                  for py in range(gh) for px in range(gs)]
     mask = Image.new("L", (gs, gh))
     mask.putdata(mask_data)
-    mask = mask.resize((w, h), BILINEAR).convert("RGB")
+    mask = mask.resize((w, h), BILINEAR)
+    mask = Image.merge("RGB", (mask, mask, mask))
     return ImageChops.add(img, ImageChops.multiply(img, mask))
 
 
@@ -300,7 +302,7 @@ def _ca_correct(img):
         if abs(scale - 1.0) < 1e-5:
             return ch
         nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-        resized = ch.resize((nw, nh), LANCZOS)
+        resized = ch.resize((nw, nh), BILINEAR)   # a sub-pixel shift: LANCZOS cost a lot for nothing
         if nw >= w and nh >= h:
             dx, dy = (nw - w) // 2, (nh - h) // 2
             return resized.crop((dx, dy, dx + w, dy + h))
@@ -340,8 +342,28 @@ def gpu_params(img, settings):
     s = _norm(settings)
     t = tone_params(img, settings) or {"gains": [1.0, 1.0, 1.0], "lo": 0.0, "hi": 255.0, "gamma": 1.0,
                                         "shadows": 0.0, "highlights": 0.0}
-    t.update(local=s["local"], color=s["color"], denoise=s["denoise"], sharpen=s["sharpen"])
+    t.update(local=s["local"], color=s["color"], denoise=s["denoise"], sharpen=s["sharpen"],
+             tonemap=max(0.0, min(1.0, float(settings.get("tonemap", 0)) / 100.0)),
+             lens=1.0 if settings.get("_lens_correct") else 0.0)
     return t
+
+
+def flat_floor(img, full_size):
+    """The photo's grain level as the shader's flat smoothing measures it (EnhanceEffect.qml,
+    as _smooth_flat): brightness at 1/4 size (mipmap level 2) minus its 1/8 size copy (level 3),
+    averaged over the pixel and 4 points 3 pixels away; the median of that, 0..1.
+    `img` may be smaller than the photo; `full_size` is the photo's (width, height)."""
+    W, H = full_size
+    if (img.size[0] > img.size[1]) != (W > H):
+        W, H = H, W
+    small = img.convert("L").resize((max(1, W // 4), max(1, H // 4)), BOX)
+    w, h = small.size
+    smooth = small.resize((max(1, w // 2), max(1, h // 2)), BOX).resize((w, h), BILINEAR)
+    d = ImageChops.difference(small, smooth)
+    o = [ImageChops.offset(d, dx, dy) for dx, dy in ((3, 0), (-3, 0), (0, 3), (0, -3))]
+    four = ImageChops.add(ImageChops.add(o[0], o[1], 2.0), ImageChops.add(o[2], o[3], 2.0), 2.0)
+    act = Image.blend(four, d, 0.2)
+    return max(1, _percentile(act.histogram(), 0.5)) / 255.0
 
 
 def enhance(img, settings):
@@ -352,7 +374,8 @@ def enhance(img, settings):
         img = img.convert("RGB")
 
     if settings.get("_lens_correct"):
-        img = _ca_correct(img)
+        # 0.4.0-48: _ca_correct is no longer run: its R/B scale moved the corners by half a
+        # pixel (invisible) and cost two full-size resizes
         img = _vignette_correct(img)
 
     if s["denoise"] > 0:
@@ -374,7 +397,14 @@ def enhance(img, settings):
         if s["sharpen"] > 0:
             radius = max(0.6, 0.0004 * max(img.size))
             y = y.filter(ImageFilter.UnsharpMask(radius, int(20 + 130 * s["sharpen"]), 2))
+        if s["color"] > 0:
+            # saturation as ImageEnhance.Color (a blend with the grey picture = the colour planes
+            # scaled around 128), but on the planes already split: two full-size passes less
+            f = 1.0 + 0.6 * s["color"]
+            sat = [_clamp8(128 + (v - 128) * f) for v in range(256)]
+            cb, cr = cb.point(sat), cr.point(sat)
         img = Image.merge("YCbCr", (y, cb, cr)).convert("RGB")
+        return img
 
     if s["color"] > 0:
         img = ImageEnhance.Color(img).enhance(1.0 + 0.6 * s["color"])
