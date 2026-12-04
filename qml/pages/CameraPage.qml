@@ -339,8 +339,7 @@ Page {
         var skip = steadySkipFocus
         steadySkipFocus = false
         // Focus first: always in the settings, or automatically when the light is low
-        var wantFocus = cfg.focusBeforeShot || page.dark
-        if (!skip && wantFocus && !holding && !focusing && camera.lockStatus !== Camera.Locked
+        if (!skip && page.focusFirst && !holding && !focusing && camera.lockStatus !== Camera.Locked
                 && canFocus()) {
             startFocus()
             focusTimeout.restart()
@@ -362,7 +361,7 @@ Page {
             toggleRecording()
             return
         }
-        if (cfg.focusBeforeShot && cfg.focusOnTouch && canFocus() && !focusing) {
+        if (cfg.focusBeforeShot && !brightLight && cfg.focusOnTouch && canFocus() && !focusing) {
             prefocusing = true
             if (camera.lockStatus !== Camera.Locked) startFocus()   // already sharp: just wait for release
         } else {
@@ -1633,6 +1632,10 @@ Page {
     property var lightCounts: ({})      // how often each scene was chosen this session
     property int noisyOnCpu: 0          // noisy photos the processor did although the GPU is on
     property bool dark: false
+    // 0.4.0-46: in good light continuous focus already keeps the picture sharp, so "Focus before
+    // each shot" skips its extra search there (the search sometimes took up to the full wait)
+    readonly property bool brightLight: lux >= 300
+    readonly property bool focusFirst: (cfg.focusBeforeShot && !brightLight) || dark
 
     function createLightSensor() {
         if (lightSensor) return

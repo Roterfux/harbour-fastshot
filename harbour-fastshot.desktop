@@ -3,7 +3,7 @@ Type=Application
 Name=FastShot
 Comment=Fast camera with optional automatic photo enhancement
 Icon=harbour-fastshot
-Exec=sailfish-qml harbour-fastshot
+Exec=invoker --type=silica-qt5 -s sailfish-qml harbour-fastshot
 X-Nemo-Application-Type=silica-qt5
 
 [X-Sailjail]

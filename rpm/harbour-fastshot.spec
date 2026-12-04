@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    45
+Release:    46
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Fri Dec 04 2026 FastShot contributors - 0.4.0-46
+- Starts through the Silica booster (invoker), for a faster app start.
+- Focus before each shot is skipped in good light (300 lux and more): continuous focus
+  already keeps the picture sharp there, and the extra search sometimes took long.
 * Wed Dec 02 2026 FastShot contributors - 0.4.0-45
 - Document mode: several pages in one PDF ("Next page" / "Finish", or the pages pill on the
   camera) and a Turn button that rotates the page in 90 degree steps.
