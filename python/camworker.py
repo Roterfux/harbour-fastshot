@@ -45,7 +45,8 @@ _lock = threading.Lock()
 _state = {"pending": 0, "resume_at": 0.0, "gpu_broken": False, "next_gpu_id": 1}
 _options = {"gpu": False, "gpu_available": False, "charging_only": False}
 _saved = []                     # [path, mode, keep, lux] of every unfinished job, in order
-_gpu_waits = {}                 # gpu job id -> {"event": Event, "file": str, "reason": str}
+_gpu_render = threading.Lock()  # one GPU job in QML at a time
+_gpu_waits = {}               # gpu job id -> {"event": Event, "file": str, "reason": str}
 _threads = []
 _NUM_WORKERS = 2
 
@@ -408,12 +409,16 @@ def _produce_gpu(enh, path, mode, out_dir, resolved, full=None):
         _gpu_waits[job_id] = wait
     tmp = os.path.join(tempfile.gettempdir(), "fastshot-gpu-%d.bmp" % job_id)
     try:
-        _send("gpu_job", job_id, path, params, tmp)
-        if not wait["event"].wait(GPU_TIMEOUT):
-            raise GpuUnavailable("no answer from the GPU renderer")
+        # QML renders one job at a time: a second one used to cancel the first ("superseded"),
+        # which turned the GPU off for the session (0.4.0-48 on the phone, two worker threads).
+        # Reading the result and saving the JPEG still run side by side.
+        with _gpu_render:
+            _send("gpu_job", job_id, path, params, tmp)
+            if not wait["event"].wait(GPU_TIMEOUT):
+                raise GpuUnavailable("no answer from the GPU renderer")
         if not wait["file"]:
-            if wait["reason"] == "inactive":
-                raise GpuUnavailable("app in the background")
+            if wait["reason"] in ("inactive", "superseded"):
+                raise GpuUnavailable(wait["reason"])          # the CPU does this one
             raise GpuFailed(wait["reason"] or "the GPU renderer failed")
         from PIL import Image
         with Image.open(wait["file"]) as im:

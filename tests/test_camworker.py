@@ -117,6 +117,35 @@ class CamWorkerTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(d, "Q_enhanced.jpg")))
             self.assertFalse(os.path.exists(os.path.join(self.qdir, camworker.QUEUE_FILE)))
 
+    def test_gpu_jobs_never_overlap(self):
+        import threading
+        state = {"active": 0, "overlap": False}
+
+        def slow_renderer(job_id, src, params, out):     # like QML: answers later, one at a time
+            state["active"] += 1
+            if state["active"] > 1:
+                state["overlap"] = True
+
+            def finish():
+                time.sleep(0.3)
+                self.cpu_renderer(job_id, src, params, out)
+                state["active"] -= 1
+            threading.Thread(target=finish).start()
+
+        with tempfile.TemporaryDirectory() as d:
+            srcs = [os.path.join(d, "P%d.jpg" % i) for i in range(3)]
+            for s in srcs:
+                dark_photo(s)
+            self.renderer = slow_renderer
+            camworker.set_options({"gpu": True, "gpu_available": True})
+            for s in srcs:
+                camworker.queue_photo(s, "vivid")
+            self.wait_idle()
+            self.assertFalse(state["overlap"])
+            self.assertFalse(camworker.set_options({})["gpu_broken"])
+            for i in range(3):
+                self.assertTrue(os.path.exists(os.path.join(d, "P%d_enhanced.jpg" % i)))
+
     def test_noisy_night_photo_stays_on_gpu(self):
         from PIL.TiffImagePlugin import IFDRational
         with tempfile.TemporaryDirectory() as d:
