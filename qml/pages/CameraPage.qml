@@ -76,7 +76,7 @@ Page {
     // since -39: with enhance Off it never started, so QR never scanned), or once for the folder
     readonly property bool needPython: cfg.enhanceMode !== "off" || qrMode || cfg.saveDir === "" || cfg.queueLeft > 0
                                        || (cfg.burstHidden && cfg.burstDir === "")
-                                       || (videoMode && cfg.streamVideo)
+                                       || (videoMode && cfg.streamVideo) || cfg.fastBurst
     readonly property var flashModes: [Camera.FlashAuto, Camera.FlashOn, Camera.FlashOff]
     readonly property var flashNames: [qsTr("Auto"), qsTr("On"), qsTr("Off")]
     readonly property var modeNames: ({ off: qsTr("Off"), auto: qsTr("Smart auto"), lowlight: qsTr("Low light"),
@@ -130,6 +130,7 @@ Page {
         property bool streamVideo: false
         property bool streamArmed: false
         property int streamPreviewFix: 0        // extra turn of that preview (dconf), if it is wrong
+        property bool fastBurst: false          // experimental (0.4.0-52): hold = preview-stream burst
         property int burstN: 3                 // 2..5: how many frames per press
         property bool steadyShot: false
         property real steadyLimit: 6            // degrees per second that count as "steady"
@@ -227,7 +228,9 @@ Page {
         if (cfg.streamArmed) {               // the preview-stream recording took the app down
             cfg.streamArmed = false
             cfg.streamVideo = false
-            message = qsTr("Preview-stream video crashed the app, so it was switched off (Settings, Experimental).")
+            cfg.fastBurst = false
+            message = qsTr("The preview-stream recorder crashed the app, so video and fast burst from it "
+                           + "were switched off (Settings, Experimental).")
         }
         if (lastShot !== "") showLastPhoto()
     }
@@ -367,6 +370,7 @@ Page {
     property bool shootAfterFocus: false
 
     function shutterDown() {
+        if (fastBursting) return           // the camera is with the fast burst
         burstCount = 0
         if (videoMode) {                   // video: tap to start, tap again to stop
             toggleRecording()
@@ -382,6 +386,10 @@ Page {
 
     function shutterUp() {
         holding = false
+        if (fastBursting) {
+            stopFastBurst()
+            return
+        }
         if (inFlight === 0) flushPanorama()   // the last frame was already saved
         if (!prefocusing) return
         prefocusing = false
@@ -397,6 +405,11 @@ Page {
         if (videoMode) return              // no burst in video mode
         prefocusing = false                // a burst does not wait for focus
         shootAfterFocus = false
+        if (cfg.fastBurst && cfg.burstMode === "single" && pyReady && !fastBursting
+                && cfg.saveDir !== "" && groupSlots === 0) {
+            startFastBurst()
+            return
+        }
         holding = true
         cameraReady()
     }
@@ -989,7 +1002,8 @@ Page {
         t.push("Video: mode " + (videoMode ? "video" : "photo") + ", " + videoSize.width + "x"
                + videoSize.height + ", recorder state " + camera.videoRecorder.recorderState
                + ", last " + (lastVideo || "none") + (videoError !== "" ? ", error: " + videoError : ""))
-        t.push("Preview-stream video (experimental): " + (cfg.streamVideo ? "on" : "off") + "; "
+        t.push("Preview-stream video (experimental): " + (cfg.streamVideo ? "on" : "off")
+               + ", fast burst " + (cfg.fastBurst ? "on" : "off") + "; "
                + (streamProbe || "not checked yet (needs the app's Python)"))
         t.push("  Press -> capture started: " + stat(lagStart))
         t.push("  Press -> photo taken: " + stat(lagTaken) + " (preview events: " + previewEvents + ")")
@@ -1193,6 +1207,7 @@ Page {
         target: cfg
         onSteadyShotChanged: if (cfg.steadyShot) page.createGyro()
         onStreamVideoChanged: if (cfg.streamVideo) page.updateStreamProbe()
+        onFastBurstChanged: if (cfg.fastBurst) page.updateStreamProbe()
     }
 
     property bool deferredDone: false
@@ -1286,6 +1301,7 @@ Page {
     function hardwarePressed() {
         if (keyHeld) return            // key repeat, or both volume keys at once
         keyHeld = true
+        if (fastBursting) return
         burstCount = 0
         if (videoMode) {
             toggleRecording()
@@ -1299,13 +1315,17 @@ Page {
         keyHeld = false
         keyHoldTimer.stop()
         holding = false
+        if (fastBursting) {
+            stopFastBurst()
+            return
+        }
         if (inFlight === 0) flushPanorama()
     }
 
     Timer {
         id: keyHoldTimer
         interval: 600
-        onTriggered: { page.holding = true; page.cameraReady() }
+        onTriggered: page.shutterHeld()     // a normal burst, or the fast burst when it is on
     }
 
     // How the phone is held. Two sensors:
@@ -1613,14 +1633,17 @@ Page {
                     page.lightCounts = n
                 })
                 setHandler("stream_preview", function (file) {
-                    if (page.streamRecording) page.streamFrame = "file://" + file
+                    if (page.streamRecording || page.fastBursting) page.streamFrame = "file://" + file
                 })
+                setHandler("burst_frame", function (n) { page.burstCount = n })
                 setHandler("stream_error", function (error) {
                     page.message = qsTr("Preview-stream video stopped: %1").arg(error)
                     page.stopStreamVideo()
                 })
                 // GStreamer is loaded into Python only when the experimental option is on
-                importModule("vfvideo", function () { if (cfg.streamVideo) page.updateStreamProbe() })
+                importModule("vfvideo", function () {
+                    if (cfg.streamVideo || cfg.fastBurst) page.updateStreamProbe()
+                })
                 importModule("camworker", function () {
                     python.call("camworker.warm_up", [], function () {})
                     python.call("camworker.camera_dir", [], function (dir) { cfg.saveDir = dir })
@@ -1714,6 +1737,99 @@ Page {
     // vfvideo's preview branch); turned like the photo, plus streamPreviewFix if that is wrong
     property string streamFrame: ""
     property int streamRotation: 0
+    property bool streamCanSnap: false  // this recording has the photo branch (0.4.0-52)
+
+    function snapWhileRecording() {
+        if (!streamRecording || !streamCanSnap) return
+        shutterFlash.restart()
+        py.call("vfvideo.snap", [cfg.saveDir], function (r) {
+            if (r && r[0] !== "") {
+                page.lastShot = r[0]
+                page.thumbSource = "file://" + r[0]
+                page.message = qsTr("Photo saved")
+            } else {
+                page.message = qsTr("No photo: %1").arg(r ? r[1] : "?")
+            }
+        })
+    }
+
+    // ---- experimental: fast burst from the preview stream (0.4.0-52)
+    // Holding the shutter (Multi-shot: Single) hands the camera to vfvideo, which saves full
+    // preview frames (1920x1440 or 1920x1080) 10 times a second until the shutter is let go.
+    // Starting takes a moment (the camera changes hands): the first photo is a normal one.
+    property bool fastBursting: false   // from the hold until the camera is back
+    property bool fastBurstRunning: false
+    property bool fastBurstStopWanted: false
+
+    function startFastBurst() {
+        fastBursting = true
+        fastBurstRunning = false
+        fastBurstStopWanted = false
+        burstCount = 0
+        streamFrame = ""
+        streamRotation = captureRotation()
+        holdEnhancing(10)
+        fastBurstHandover.restart()
+    }
+
+    Timer {                             // the normal photo of the press must be saved first
+        id: fastBurstHandover
+        interval: 100
+        repeat: true
+        onTriggered: {
+            if (page.inFlight > 0) return
+            stop()
+            cfg.streamArmed = true                       // same crash guard as the video
+            if (typeof cfg.sync === "function") cfg.sync()
+            page.streamHold = true
+            fastBurstStartDelay.restart()
+        }
+    }
+
+    Timer {
+        id: fastBurstStartDelay
+        interval: 700                   // the camera must be closed before GStreamer opens it
+        onTriggered: {
+            var size = cfg.aspect === "16:9" ? Qt.size(1920, 1080) : Qt.size(1920, 1440)
+            var work = cfg.burstDir !== "" ? cfg.burstDir : cfg.saveDir + "/.fastburst"
+            py.call("vfvideo.burst_start", [work, page.front ? 1 : 0, size.width, size.height,
+                                            page.streamRotation], function (r) {
+                page.updateStreamProbe()
+                if (r && r[0] === "") {
+                    page.fastBurstRunning = true
+                    if (page.fastBurstStopWanted) page.stopFastBurst()
+                } else {
+                    cfg.streamArmed = false
+                    page.fastBursting = false
+                    page.streamHold = false
+                    page.message = qsTr("Fast burst failed: %1").arg(r ? r[0] : "?")
+                }
+            })
+        }
+    }
+
+    function stopFastBurst() {
+        if (!fastBursting) return
+        if (!fastBurstRunning) {                 // still starting: stop once it runs
+            fastBurstStopWanted = true
+            return
+        }
+        fastBurstRunning = false
+        py.call("vfvideo.burst_stop", [cfg.saveDir], function (r) {
+            page.fastBursting = false
+            page.streamFrame = ""
+            cfg.streamArmed = false
+            streamRelease.restart()
+            holdEnhancing(5)
+            if (r && r[0] > 0) {
+                page.lastShot = r[1]
+                page.thumbSource = "file://" + r[1]
+                page.message = qsTr("%n fast-burst photo(s) saved", "", r[0]) + (r[2] ? " (" + r[2] + ")" : "")
+            } else {
+                page.message = qsTr("Fast burst saved nothing%1").arg(r && r[2] ? ": " + r[2] : "")
+            }
+        })
+    }
 
     Timer {
         interval: 500
@@ -1759,6 +1875,7 @@ Page {
             page.updateStreamProbe()
             if (r && r[0] === "") {
                 page.message = ""
+                page.streamCanSnap = String(r[1]).indexOf("preview") >= 0
                 page.streamStart = Date.now()
                 page.streamMs = 0
                 page.streamRecording = true
@@ -2070,7 +2187,7 @@ Page {
         Image {
             readonly property int turn: ((page.streamRotation + cfg.streamPreviewFix) % 360 + 360) % 360
             anchors.centerIn: viewfinder
-            visible: page.streamRecording && page.streamFrame !== ""
+            visible: (page.streamRecording || page.fastBursting) && page.streamFrame !== ""
             source: visible ? page.streamFrame : ""
             asynchronous: false
             cache: false
@@ -2674,7 +2791,7 @@ Page {
             }
             Label {
                 anchors.centerIn: parent
-                visible: (page.holding && page.burstCount > 0) || page.groupSlots > 0
+                visible: (page.holding && page.burstCount > 0) || page.groupSlots > 0 || page.fastBursting
                 text: page.groupSlots > 0
                       ? (cfg.burstN - page.groupSlots) + "/" + cfg.burstN
                       : page.burstCount
@@ -2723,6 +2840,25 @@ Page {
                 Behavior on rotation { RotationAnimation { duration: 200; direction: RotationAnimation.Shortest } }
             }
             MouseArea { anchors.fill: parent; onClicked: page.beginSwitch() }
+        }
+
+        // Photo while recording (preview-stream video only), where the switch button was
+        Rectangle {
+            anchors { right: parent.right; rightMargin: Theme.horizontalPageMargin * 2; verticalCenter: parent.verticalCenter }
+            width: Theme.itemSizeLarge
+            height: width
+            radius: width / 2
+            color: snapArea.pressed ? Theme.highlightColor : Qt.rgba(0, 0, 0, 0.5)
+            border { width: 3; color: "white" }
+            visible: page.streamRecording && page.streamCanSnap
+            Rectangle {
+                anchors.centerIn: parent
+                width: parent.width * 0.45
+                height: width
+                radius: width / 2
+                color: "white"
+            }
+            MouseArea { id: snapArea; anchors.fill: parent; onClicked: page.snapWhileRecording() }
         }
     }
 

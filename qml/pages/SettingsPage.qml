@@ -301,9 +301,20 @@ Page {
                 checked: page.cfg.streamVideo
                 description: qsTr("Records the camera's preview picture (up to 1080p, with sound if the phone "
                                   + "has an AAC encoder) with FastShot's own recorder, bypassing the phone's "
-                                  + "broken one. The screen shows no picture while recording. If it crashes "
+                                  + "broken one. A small picture shows while recording (about 5 per second); the "
+                                  + "round button beside the shutter saves a photo from the video. If it crashes "
                                   + "the app, it switches itself off. Camera info shows what was tried.")
                 onCheckedChanged: page.cfg.streamVideo = checked
+            }
+
+            TextSwitch {
+                text: qsTr("Fast burst from the preview stream")
+                checked: page.cfg.fastBurst
+                description: qsTr("Holding the shutter (with Multi-shot: Single) saves 10 photos a second at "
+                                  + "1920×1440 (16:9: 1920×1080) instead of about 1.4 full-size ones. Starts "
+                                  + "about 2 s after the hold, with a small, jerky picture on screen. Less "
+                                  + "detail and noise reduction than real photos; not enhanced.")
+                onCheckedChanged: page.cfg.fastBurst = checked
             }
 
             TextSwitch {

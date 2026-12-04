@@ -30,6 +30,28 @@ assert "width=480,height=360,framerate=5/1" in v[0][1] and "tee name=t" in v[0][
 assert len(v) == 2 * 3 * 2 + len(pv)
 assert all("preview" not in n for n, _ in vfvideo._variants(0, 1920, 1080, True, preview=False))
 
+assert "snapvalve" not in v[0][1]                         # no valve/appsink: no photo branch
+have.update({"valve", "appsink"})
+v = vfvideo._variants(0, 1920, 1440, True, preview=True)
+assert "valve name=snapvalve drop=true" in v[0][1] and "appsink name=snapsink" in v[0][1]
+assert all("snapvalve" not in t for n, t in v if "preview" not in n)
+
+# fast burst: image mode and raw caps first, preview first
+b = vfvideo._burst_variants(0, 1920, 1440, "/x/FB_%04d.jpg")
+assert [n for n, _ in b][0] == "mode 1, raw caps, preview", b[0][0]
+assert len(b) == 8 and "framerate=10/1 ! jpegenc quality=90 ! multifilesink name=burst" in b[0][1]
+
+# EXIF orientation without re-encoding
+import io  # noqa: E402
+from PIL import Image  # noqa: E402
+buf = io.BytesIO()
+Image.new("RGB", (40, 20), (200, 10, 10)).save(buf, "JPEG")
+for rot, want in ((90, 6), (180, 3), (270, 8)):
+    im = Image.open(io.BytesIO(vfvideo.with_orientation(buf.getvalue(), rot)))
+    assert im.getexif().get(0x0112) == want, (rot, im.getexif())
+    assert im.size == (40, 20) and im.convert("RGB").getpixel((5, 5))[0] > 150
+assert vfvideo.with_orientation(buf.getvalue(), 0) == buf.getvalue()
+
 have.add("x264enc")
 names = [n for n, _ in vfvideo._variants(1, 1280, 720, False)]
 assert not any("droidmem caps, x264enc" in n for n in names)

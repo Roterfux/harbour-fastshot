@@ -1,15 +1,22 @@
 # FastShot - SPDX-License-Identifier: GPL-3.0-or-later
-"""Experimental video recording from the camera's preview stream (0.4.0-50).
+"""Experimental recording from the camera's preview stream (0.4.0-50 .. -52).
 
 On the Xperia 10 III with Sailfish 5.2 the camera's own recording start fails in every app
-(Camera2Client startRecordingL -22). The preview stream works, so this records that instead:
-our own GStreamer pipeline, droidcamsrc's viewfinder pad -> a video encoder -> MP4, with the
-microphone if an AAC encoder is there. QML releases its camera before start() and takes it
-back after stop(). Nothing here was run on the phone when it was written: start() tries
-several pipeline variants and remembers the first that plays.
+(Camera2Client startRecordingL -22). The preview stream works, so FastShot runs its own
+GStreamer pipeline on droidcamsrc's viewfinder pad instead. QML releases its camera first and
+takes it back afterwards. One pipeline at a time:
+
+  video  start()/stop(): -> H.264 encoder -> MP4 (+ microphone if an AAC encoder is there);
+         snap() saves the current frame as a photo while recording (-52)
+  burst  burst_start()/burst_stop(): full preview frames as JPEGs, BURST_FPS a second (-52)
+
+Both send a small picture for the screen about 5 times a second ("stream_preview"). Nothing here
+was run on the phone when it was written: each start tries several pipeline variants and
+remembers the first that plays.
 """
 import glob
 import os
+import struct
 import tempfile
 import threading
 import time
@@ -24,9 +31,13 @@ STATE_FILE = os.path.expanduser("~/.local/share/harbour/fastshot/vfvideo-variant
 START_WAIT = 6.0             # seconds for one variant to reach PLAYING
 STOP_WAIT = 6.0              # seconds for the MP4 to be finished after the end of stream
 VIDEO_BITRATE = 12000000     # bits/s for 1080p
+PREVIEW_FPS = 5
+BURST_FPS = 10               # full-size JPEGs a second in a fast burst (software JPEG encoder)
+AAC = ("droidaenc", "avenc_aac", "voaacenc", "fdkaacenc", "faac")
 
 _lock = threading.Lock()
-_rec = {"pipe": None, "path": "", "started": 0.0, "error": "", "variant": "", "watch": None}
+_rec = {"pipe": None, "kind": "", "path": "", "started": 0.0, "error": "", "variant": "",
+        "pattern": "", "rotation": 0, "frames": 0}
 _last = {"tried": [], "used": "", "error": ""}
 _Gst = None
 
@@ -65,7 +76,8 @@ def probe():
     except Exception as exc:
         return "GStreamer not usable from Python: %s" % exc
     parts = []
-    for n in ("droidcamsrc", "droidvenc", "x264enc", "mp4mux", "h264parse", "pulsesrc", "jpegenc"):
+    for n in ("droidcamsrc", "droidvenc", "x264enc", "mp4mux", "h264parse", "pulsesrc", "jpegenc",
+              "valve", "appsink"):
         parts.append("%s %s" % (n, "yes" if _have(n) else "no"))
     parts.append("aac " + (_first(AAC) or "none"))
     text = ", ".join(parts)
@@ -76,11 +88,7 @@ def probe():
     return text
 
 
-AAC = ("droidaenc", "avenc_aac", "voaacenc", "fdkaacenc", "faac")
-
-
-PREVIEW_FPS = 5
-
+# --------------------------------------------------------------------------- pipeline parts
 
 def preview_pattern():
     return os.path.join(tempfile.gettempdir(), "fastshot-preview-%05d.jpg")
@@ -96,9 +104,20 @@ def _preview_branch(w, h):
             % (pw, ph, PREVIEW_FPS, preview_pattern()))
 
 
+def _snap_branch():
+    """Photo while recording (0.4.0-52): closed valve; snap() opens it for one full frame."""
+    return ("queue leaky=downstream max-size-buffers=1 ! valve name=snapvalve drop=true ! "
+            "videoconvert ! jpegenc quality=92 ! appsink name=snapsink max-buffers=1 drop=true "
+            "sync=false async=false ")
+
+
+def _can_preview():
+    return _have("jpegenc") and _have("multifilesink") and _have("videoscale")
+
+
 def _variants(device, w, h, audio, preview=False):
-    """(name, pipeline text without the file sink) in the order they are tried: with a preview
-    first (when wanted), then the same without."""
+    """Video: (name, pipeline text without the file sink) in the order they are tried, with a
+    preview (and the photo branch) first when wanted, then the same without."""
     venc = []
     if _have("droidvenc"):
         venc.append(("droidvenc", "droidvenc name=venc"))
@@ -111,7 +130,8 @@ def _variants(device, w, h, audio, preview=False):
         ("any", ""),
     ]
     aenc = _first(AAC) if audio else ""
-    can_preview = preview and _have("jpegenc") and _have("multifilesink") and _have("videoscale")
+    can_preview = preview and _can_preview()
+    can_snap = can_preview and _have("valve") and _have("appsink")
     out = []
     for mode in (2, 1):                        # 2 = video mode, 1 = image mode
         for cname, cap in caps:
@@ -122,7 +142,8 @@ def _variants(device, w, h, audio, preview=False):
                 enc = "queue ! %s ! h264parse name=parse ! queue ! mux. " % vtext
                 looks = [(False, src + enc)]
                 if can_preview and cname != "droidmem":   # droid memory cannot be scaled here
-                    looks.insert(0, (True, src + "tee name=t t. ! " + enc + "t. ! " + _preview_branch(w, h)))
+                    extra = "t. ! " + _preview_branch(w, h) + ("t. ! " + _snap_branch() if can_snap else "")
+                    looks.insert(0, (True, src + "tee name=t t. ! " + enc + extra))
                 for pv, video in looks:
                     name = "mode %d, %s caps, %s%s" % (mode, cname, vname, ", preview" if pv else "")
                     if aenc:
@@ -134,18 +155,43 @@ def _variants(device, w, h, audio, preview=False):
     return out
 
 
-def _load_variant():
+def _burst_variants(device, w, h, pattern):
+    """Fast burst: full preview frames -> JPEG files (+ the small preview when it works)."""
+    if not (_have("jpegenc") and _have("multifilesink")):
+        return []
+    out = []
+    for mode in (1, 2):                        # image mode first: a still-picture preview
+        for cname, cap in (("raw", "video/x-raw,width=%d,height=%d ! " % (w, h)), ("any", "")):
+            src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %s" % (device, mode, cap)
+            shots = ("queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! videoconvert ! "
+                     "video/x-raw,framerate=%d/1 ! jpegenc quality=90 ! multifilesink name=burst "
+                     "location=\"%s\" post-messages=true " % (BURST_FPS, pattern))
+            name = "mode %d, %s caps" % (mode, cname)
+            if _can_preview():
+                out.append((name + ", preview", src + "tee name=t t. ! " + shots + "t. ! " + _preview_branch(w, h)))
+            out.append((name, src + shots))
+    out.sort(key=lambda v: 0 if ", preview" in v[0] else 1)
+    return out
+
+
+# --------------------------------------------------------------------------- starting
+
+def _state_file(kind):
+    return STATE_FILE if kind == "video" else STATE_FILE + "-" + kind
+
+
+def _load_variant(kind="video"):
     try:
-        with open(STATE_FILE) as f:
+        with open(_state_file(kind)) as f:
             return f.read().strip()
     except OSError:
         return ""
 
 
-def _save_variant(name):
+def _save_variant(name, kind="video"):
     try:
         os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-        with open(STATE_FILE, "w") as f:
+        with open(_state_file(kind), "w") as f:
             f.write(name)
     except OSError:
         pass
@@ -186,8 +232,8 @@ def _tag_rotation(pipe, rotation):
 
 
 def _watch(pipe):
-    """Passes each new preview picture to QML ("stream_preview") and reports an error while
-    recording (QML then stops and takes its camera back)."""
+    """Passes each new preview picture to QML ("stream_preview"), counts burst photos
+    ("burst_frame") and reports an error (QML then stops and takes its camera back)."""
     Gst = _gst()
     bus = pipe.get_bus()
     while True:
@@ -199,10 +245,17 @@ def _watch(pipe):
             continue
         if msg.type == Gst.MessageType.ELEMENT:
             s = msg.get_structure()
-            if s is not None and s.get_name() == "GstMultiFileSink":
-                name = s.get_string("filename")
-                if name:
-                    _send("stream_preview", name)
+            if s is None or s.get_name() != "GstMultiFileSink":
+                continue
+            name = s.get_string("filename")
+            src = msg.src.get_name() if msg.src else ""
+            if name and src == "pv":
+                _send("stream_preview", name)
+            elif name and src == "burst":
+                with _lock:
+                    _rec["frames"] += 1
+                    n = _rec["frames"]
+                _send("burst_frame", n)
             continue
         err, _ = msg.parse_error()
         with _lock:
@@ -221,33 +274,16 @@ def _clear_previews():
             pass
 
 
-def start(path, device, width, height, rotation=0, audio=True, preview=True):
-    """Start recording to `path`. Returns ["", variant] on success, [error, ""] otherwise.
-    The variant's name contains "preview" when small pictures for the screen are coming."""
-    with _lock:
-        if _rec["pipe"] is not None:
-            return ["already recording", ""]
-    try:
-        Gst = _gst()
-    except Exception as exc:
-        _last["error"] = "no GStreamer: %s" % exc
-        return [_last["error"], ""]
-    if not _have("droidcamsrc") or not _have("mp4mux") or not _have("h264parse"):
-        _last["error"] = "missing GStreamer parts (" + probe() + ")"
-        return [_last["error"], ""]
-    _clear_previews()
-    variants = _variants(int(device), int(width), int(height), bool(audio), bool(preview))
-    if not variants:
-        _last["error"] = "no H.264 encoder"
-        return [_last["error"], ""]
-    known = _load_variant()
-    variants.sort(key=lambda v: 0 if v[0] == known else 1)
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+def _launch(kind, variants, tail, cleanup, rotation=0):
+    """Try the variants (the last one that worked first); keep the first that plays."""
+    Gst = _gst()
+    known = _load_variant(kind)
+    variants = sorted(variants, key=lambda v: 0 if v[0] == known else 1)
     _last["tried"] = []
     error = ""
     for name, text in variants:
         try:
-            pipe = Gst.parse_launch(text + "mp4mux name=mux ! filesink location=\"%s\"" % path)
+            pipe = Gst.parse_launch(text + tail)
         except Exception as exc:
             error = "%s: %s" % (name, exc)
             _last["tried"].append(error)
@@ -259,37 +295,89 @@ def start(path, device, width, height, rotation=0, audio=True, preview=True):
         _tag_rotation(pipe, int(rotation))
         problem = _bus_error(pipe, START_WAIT)
         if problem == "":
-            with _lock:
-                _rec.update(pipe=pipe, path=path, started=time.time(), error="", variant=name)
-            _last["used"] = name
+            _last["used"] = "%s: %s" % (kind, name)
             _last["error"] = ""
-            _save_variant(name)
-            t = threading.Thread(target=_watch, args=(pipe,), daemon=True)
-            t.start()
-            print("FastShot stream video: recording with " + name)
-            return ["", name]
+            _save_variant(name, kind)
+            print("FastShot stream %s: running with %s" % (kind, name))
+            return pipe, name, ""
         error = "%s: %s" % (name, problem)
         _last["tried"].append(error)
-        print("FastShot stream video: " + error)
+        print("FastShot stream %s: %s" % (kind, error))
         pipe.set_state(Gst.State.NULL)
         time.sleep(0.3)                       # let the camera close before the next try
+        cleanup()
+    _last["error"] = "%s: %s" % (kind, error)
+    return None, "", error
+
+
+def _begin(pipe, **fields):
+    with _lock:
+        _rec.update(pipe=pipe, started=time.time(), error="", frames=0, **fields)
+    threading.Thread(target=_watch, args=(pipe,), daemon=True).start()
+
+
+def _ready_to_start():
+    """"" when a pipeline may be started, else why not."""
+    with _lock:
+        if _rec["pipe"] is not None:
+            return "already running"
+    try:
+        _gst()
+    except Exception as exc:
+        _last["error"] = "no GStreamer: %s" % exc
+        return _last["error"]
+    if not _have("droidcamsrc"):
+        _last["error"] = "missing GStreamer parts (" + probe() + ")"
+        return _last["error"]
+    return ""
+
+
+# --------------------------------------------------------------------------- video
+
+def start(path, device, width, height, rotation=0, audio=True, preview=True):
+    """Start recording to `path`. Returns ["", variant] on success, [error, ""] otherwise.
+    The variant's name contains "preview" when small pictures for the screen are coming (and
+    then snap() works too, if the phone has valve and appsink)."""
+    why = _ready_to_start()
+    if why:
+        return [why, ""]
+    if not _have("mp4mux") or not _have("h264parse"):
+        _last["error"] = "missing GStreamer parts (" + probe() + ")"
+        return [_last["error"], ""]
+    _clear_previews()
+    variants = _variants(int(device), int(width), int(height), bool(audio), bool(preview))
+    if not variants:
+        _last["error"] = "no H.264 encoder"
+        return [_last["error"], ""]
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+
+    def cleanup():
         try:
             os.remove(path)
         except OSError:
             pass
-    _last["error"] = error
-    return [error, ""]
+    pipe, name, error = _launch("video", variants, "mp4mux name=mux ! filesink location=\"%s\"" % path,
+                                cleanup, rotation)
+    if pipe is None:
+        return [error, ""]
+    _begin(pipe, kind="video", path=path, variant=name, rotation=int(rotation))
+    return ["", name]
 
 
 def stop():
     """End the recording. Returns [path, ""] when the file is there, else ["", error]."""
     with _lock:
-        pipe, path, err = _rec["pipe"], _rec["path"], _rec["error"]
-        _rec.update(pipe=None, path="", error="")
+        pipe, path, err, kind = _rec["pipe"], _rec["path"], _rec["error"], _rec["kind"]
+        if kind != "video":
+            return ["", "not recording"]
+        _rec.update(pipe=None, path="", error="", kind="")
     if pipe is None:
         return ["", "not recording"]
     Gst = _gst()
     if not err:
+        valve = pipe.get_by_name("snapvalve")
+        if valve is not None:                         # a closed valve also stops the end of stream
+            valve.set_property("drop", False)
         pipe.send_event(Gst.Event.new_eos())          # mp4mux writes its index at the end
         bus = pipe.get_bus()
         msg = bus.timed_pop_filtered(int(STOP_WAIT * 1000) * Gst.MSECOND,
@@ -309,3 +397,124 @@ def stop():
 def recording_seconds():
     with _lock:
         return time.time() - _rec["started"] if _rec["pipe"] is not None else -1
+
+
+# --------------------------------------------------------------------------- photos
+
+_EXIF_ORIENTATION = {90: 6, 180: 3, 270: 8}    # the photos' rotation -> EXIF orientation
+
+
+def with_orientation(data, rotation):
+    """JPEG bytes with an EXIF block that says how to turn the picture (no re-encoding)."""
+    o = _EXIF_ORIENTATION.get(int(rotation) % 360)
+    if not o or data[:2] != b"\xff\xd8":
+        return data
+    tiff = (b"MM\x00\x2a\x00\x00\x00\x08" + b"\x00\x01"
+            + struct.pack(">HHIHH", 0x0112, 3, 1, o, 0) + b"\x00\x00\x00\x00")
+    app1 = b"Exif\x00\x00" + tiff
+    return data[:2] + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + data[2:]
+
+
+def _free(directory, stem):
+    path = os.path.join(directory, stem + ".jpg")
+    n = 2
+    while os.path.exists(path):
+        path = os.path.join(directory, "%s_%d.jpg" % (stem, n))
+        n += 1
+    return path
+
+
+def _write(path, data):
+    with open(path + ".part", "wb") as f:
+        f.write(data)
+    os.replace(path + ".part", path)
+
+
+def snap(dest_dir):
+    """Photo while recording: the next full frame of the stream. Returns [path, ""] or ["", why]."""
+    with _lock:
+        pipe, kind, rotation = _rec["pipe"], _rec["kind"], _rec["rotation"]
+    if pipe is None or kind != "video":
+        return ["", "not recording"]
+    Gst = _gst()
+    valve, sink = pipe.get_by_name("snapvalve"), pipe.get_by_name("snapsink")
+    if valve is None or sink is None:
+        return ["", "this recording has no photo branch"]
+    while sink.emit("try-pull-sample", 0) is not None:      # nothing old
+        pass
+    valve.set_property("drop", False)
+    try:
+        sample = sink.emit("try-pull-sample", 2 * Gst.SECOND)
+    finally:
+        valve.set_property("drop", True)
+    if sample is None:
+        return ["", "no picture came"]
+    buf = sample.get_buffer()
+    ok, info = buf.map(Gst.MapFlags.READ)
+    if not ok:
+        return ["", "the picture could not be read"]
+    try:
+        data = bytes(info.data)
+    finally:
+        buf.unmap(info)
+    os.makedirs(dest_dir, exist_ok=True)
+    path = _free(dest_dir, "IMG_%s_rec" % time.strftime("%Y%m%d_%H%M%S"))
+    _write(path, with_orientation(data, rotation))
+    return [path, ""]
+
+
+# --------------------------------------------------------------------------- fast burst
+
+def burst_start(work_dir, device, width, height, rotation=0):
+    """Fast burst: BURST_FPS full preview frames a second as JPEGs into work_dir (a hidden
+    folder) until burst_stop(). Returns ["", variant] or [error, ""]."""
+    why = _ready_to_start()
+    if why:
+        return [why, ""]
+    _clear_previews()
+    os.makedirs(work_dir, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    pattern = os.path.join(work_dir, "FB_%s_%%04d.jpg" % stamp)
+    variants = _burst_variants(int(device), int(width), int(height), pattern)
+    if not variants:
+        _last["error"] = "burst: no JPEG encoder"
+        return [_last["error"], ""]
+
+    def cleanup():
+        for f in glob.glob(pattern.replace("%04d", "*")):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+    pipe, name, error = _launch("burst", variants, "", cleanup)
+    if pipe is None:
+        return [error, ""]
+    _begin(pipe, kind="burst", path=stamp, pattern=pattern, variant=name, rotation=int(rotation))
+    return ["", name]
+
+
+def burst_stop(dest_dir):
+    """End the burst; move the photos (with their EXIF turn) to dest_dir.
+    Returns [count, last path, error]."""
+    with _lock:
+        pipe, pattern, stamp = _rec["pipe"], _rec["pattern"], _rec["path"]
+        rotation, kind, err = _rec["rotation"], _rec["kind"], _rec["error"]
+        if kind != "burst":
+            return [0, "", "no burst"]
+        _rec.update(pipe=None, path="", pattern="", error="", kind="")
+    pipe.set_state(_gst().State.NULL)         # each photo is a whole file already
+    _clear_previews()
+    os.makedirs(dest_dir, exist_ok=True)
+    count, last = 0, ""
+    for src in sorted(glob.glob(pattern.replace("%04d", "*"))):
+        try:
+            with open(src, "rb") as f:
+                data = f.read()
+            if len(data) > 1000:
+                count += 1
+                last = _free(dest_dir, "IMG_%s_FB%03d" % (stamp, count))
+                _write(last, with_orientation(data, rotation))
+            os.remove(src)
+        except OSError as exc:
+            err = err or str(exc)
+    return [count, last, err]
