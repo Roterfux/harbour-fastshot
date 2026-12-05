@@ -16,6 +16,7 @@ remembers the first that plays.
 """
 import glob
 import os
+import re
 import struct
 import tempfile
 import threading
@@ -95,6 +96,8 @@ def probe():
               "valve", "appsink"):
         parts.append("%s %s" % (n, "yes" if _have(n) else "no"))
     parts.append("aac " + (_first(AAC) or "none"))
+    if _have("droidcamsrc"):
+        parts.append("droidcamsrc properties: " + _src_props())
     for name, pad in (("droidcamsrc", "vfsrc"), ("droidvenc", "sink")):
         caps = _template_caps(name, pad)
         if caps:
@@ -301,6 +304,30 @@ def _clear_previews():
             pass
 
 
+def _set_src_props(pipe, device, mode):
+    """Camera number and mode on droidcamsrc, under whichever name this version uses."""
+    src = pipe.get_by_name("src")
+    if src is None:
+        return
+    for names, value in ((("camera-device", "device"), device), (("mode",), mode)):
+        for n in names:
+            if src.find_property(n) is not None:
+                _gst().util_set_object_arg(src, n, str(value))
+                break
+        else:
+            if value:
+                raise RuntimeError("droidcamsrc has no %s property" % names[0])
+
+
+def _src_props():
+    """droidcamsrc's property names (Camera info)."""
+    try:
+        el = _gst().ElementFactory.make("droidcamsrc", None)
+        return " ".join(p.name for p in el.list_properties()) if el is not None else ""
+    except Exception as exc:
+        return "? (%s)" % exc
+
+
 def _launch(kind, variants, tail, cleanup, rotation=0):
     """Try the variants (the last one that worked first); keep the first that plays."""
     Gst = _gst()
@@ -309,8 +336,15 @@ def _launch(kind, variants, tail, cleanup, rotation=0):
     _last["tried"] = []
     error = ""
     for name, text in variants:
+        # 0.4.0-56: the phone's droidcamsrc refused "camera-device" in the pipeline text, so the
+        # camera number and mode are set after building, and only when the element has them
+        props = re.search(r"camera-device=(\d+) mode=(\d+) ", text)
+        if props:
+            text = text.replace(props.group(0), "", 1)
         try:
             pipe = Gst.parse_launch(text + tail)
+            if props:
+                _set_src_props(pipe, int(props.group(1)), int(props.group(2)))
         except Exception as exc:
             error = "%s: %s" % (name, exc)
             _last["tried"].append(error)
@@ -334,7 +368,13 @@ def _launch(kind, variants, tail, cleanup, rotation=0):
         time.sleep(0.3)                       # let the camera close before the next try
         cleanup()
     if len(_last["tried"]) > 1:
-        error = "all %d ways failed, last: %s" % (len(_last["tried"]), error)
+        # the different reasons, each once (the variant names left out)
+        reasons = []
+        for t in _last["tried"]:
+            r = t.split(": ", 1)[-1]
+            if r not in reasons:
+                reasons.append(r)
+        error = "all %d ways failed: %s" % (len(_last["tried"]), " | ".join(reasons[:4]))
     _last["error"] = "%s: %s" % (kind, error)
     return None, "", error
 
