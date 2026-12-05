@@ -708,6 +708,12 @@ def stop():
     return [path, err]
 
 
+def running_variant():
+    """The way a running video recording uses, or "" (the screen asks when start's answer is late)."""
+    with _lock:
+        return _rec["variant"] if _rec["pipe"] is not None and _rec["kind"] == "video" else ""
+
+
 def recording_seconds():
     with _lock:
         return time.time() - _rec["started"] if _rec["pipe"] is not None else -1

@@ -228,12 +228,11 @@ Page {
             cfg.videoBroken = true
             message = qsTr("Video recording crashed the app on this phone (a Sailfish bug), so it stays off.")
         }
-        if (cfg.streamArmed) {               // the preview-stream recording took the app down
+        if (cfg.streamArmed) {               // the last preview-stream recording did not end with Stop
+            // 0.4.0-59: no longer switched off: on the phone this was mostly the app being closed
+            // while recording (no crash), and then the next tap went to the broken Qt recorder
             cfg.streamArmed = false
-            cfg.streamVideo = false
-            cfg.fastBurst = false
-            message = qsTr("The preview-stream recorder crashed the app, so video and fast burst from it "
-                           + "were switched off (Settings, Experimental).")
+            message = qsTr("The last preview-stream recording did not end with Stop; its video may be cut short.")
         }
         if (lastShot !== "") showLastPhoto()
     }
@@ -1895,11 +1894,39 @@ Page {
     }
 
     property var streamJob: []
+    property bool streamAnswered: true
     Timer {
         id: streamStartDelay
         interval: 700                   // the camera must be closed before GStreamer opens it
-        onTriggered: py.call("vfvideo.start", page.streamJob, function (r) {
-            py.call("vfvideo.note", ["screen got the answer: " + (r ? r[0] + " / " + r[1] : "none")])
+        onTriggered: {
+            page.streamAnswered = false
+            streamWatch.restart()
+            py.call("vfvideo.start", page.streamJob, page.streamStarted)
+        }
+    }
+    // 0.4.0-59: on the phone the recording ran but the screen stayed on "Starting…": if the
+    // answer is late, ask whether the recorder runs and switch to recording then
+    Timer {
+        id: streamWatch
+        interval: 2000
+        repeat: true
+        running: false
+        onTriggered: {
+            if (page.streamAnswered) { stop(); return }
+            py.call("vfvideo.running_variant", [], function (v) {
+                if (!page.streamAnswered && v !== "") {
+                    py.call("vfvideo.note", ["screen: no answer yet, but recording runs: switching"])
+                    page.streamStarted(["", v])
+                }
+            })
+        }
+    }
+    function streamStarted(r) {
+            py.call("vfvideo.note", ["screen got the answer: " + (r ? r[0] + " / " + r[1] : "none")
+                                     + (page.streamAnswered ? " (already switched)" : "")])
+            if (page.streamAnswered) return
+            page.streamAnswered = true
+            streamWatch.stop()
             page.streamBusy = false
             page.updateStreamProbe()
             if (r && r[0] === "") {
@@ -1914,7 +1941,6 @@ Page {
                 page.streamHold = false
                 page.message = qsTr("Preview-stream video failed: %1").arg(r ? r[0] : "?")
             }
-        })
     }
 
     function stopStreamVideo() {

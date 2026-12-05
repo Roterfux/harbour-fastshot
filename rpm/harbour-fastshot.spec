@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    58
+Release:    59
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -55,6 +55,11 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 05 2026 FastShot contributors - 0.4.0-59
+- A preview-stream recording that did not end with Stop no longer switches preview-stream
+  video off (the next tap went to the broken Qt recorder: 0-byte file); only a note is shown.
+- When start's answer is late, the screen asks every 2 s whether the recorder runs and
+  switches to recording then (the phone stayed on "Starting the recorder…").
 * Sat Dec 05 2026 FastShot contributors - 0.4.0-58
 - Preview-stream video: fragmented MP4, so a recording stays playable when the app is closed
   before Stop; stream.log in the app's data folder records each step (start, ways tried,
