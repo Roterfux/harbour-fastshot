@@ -132,6 +132,7 @@ Page {
         property int streamPreviewFix: 0        // extra turn of that preview (dconf), if it is wrong
         property bool fastBurst: false          // experimental (0.4.0-52): hold = preview-stream burst
         property int nightFrames: 4             // night shot: photos stacked per press in the dark, 0 = off
+        property bool nightUnder: true          // night shot frames 1 EV darker (lights keep detail)
         property int burstN: 3                 // 2..5: how many frames per press
         property bool steadyShot: false
         property real steadyLimit: 6            // degrees per second that count as "steady"
@@ -192,6 +193,7 @@ Page {
         // group -2: a panorama frame, joined with the others once the shutter is let go
         var group = groupSlots > 0 ? currentGroup : cfg.burstMode === "panorama" ? -2 : -1
         if (group >= 0) groupSlots -= 1
+        if (groupSlots === 0) nightUnder = false   // the last darker frame has been started
         var dir = ((fast || group !== -1) && cfg.burstHidden && cfg.burstDir !== "") ? cfg.burstDir : cfg.saveDir
         var id = camera.imageCapture.captureToLocation(dir !== "" ? dir + "/" + name : "")
         shots[id] = { press: press, captured: 0, group: group }
@@ -326,10 +328,11 @@ Page {
         if (cfg.burstMode !== "single" && cfg.burstMode !== "panorama" && !holding && groupSlots === 0) {
             startGroup(cfg.burstMode, cfg.burstN)
         } else if (nightShotNow && !holding && groupSlots === 0) {
-            // Night shot (0.4.0-53): in the dark one press takes cfg.nightFrames photos and
-            // stacks them (lined up to the pixel), about half the noise with 4
+            // Night shot (0.4.0-53, -54): in the dark one press takes cfg.nightFrames + 2 photos,
+            // 1 EV darker; python/nightmerge.py keeps the sharpest, merges them without ghosts
+            // and lifts the brightness back
             nightShots += 1
-            startGroup("stack", cfg.nightFrames)
+            startGroup("night", Math.min(7, cfg.nightFrames + 2))
         }
         steadySkipFocus = !!skipFocus
         // Steady shot: wait (at most 0.7 s) until the phone stops shaking, then go on
@@ -476,10 +479,13 @@ Page {
 
     property int groupTotal: 0          // photos in the current group (shutter counter)
     property int nightShots: 0          // night shots this session (Camera info)
+    property bool nightUnder: false     // a night shot's frames are being taken 1 EV darker
+    property string lastNight: ""       // nightmerge's report of the last night shot (Camera info)
 
     // mode: "best", "stack", ... (cfg.burstMode, or "stack" for a night shot)
     function startGroup(mode, count) {
-        var n = Math.max(2, Math.min(5, count))
+        var n = Math.max(2, Math.min(mode === "night" ? 8 : 5, count))
+        if (mode === "night" && cfg.nightUnder) nightUnder = true   // frames 1 EV darker
         currentGroup += 1
         groupSlots = n
         groupTotal = n
@@ -499,8 +505,12 @@ Page {
         var fn = mode === "stack" ? "camworker.stack_photos"
                : mode === "superres" ? "camworker.superres_photos"
                : mode === "hdr" ? "camworker.hdr_merge"
+               : mode === "night" ? "camworker.night_merge"
                : "camworker.best_of"
-        callPython(fn, [g.files, cfg.saveDir], function (result) {
+        var args = mode === "night" ? [g.files, cfg.saveDir, cfg.evCompensation, cfg.nightFrames]
+                                    : [g.files, cfg.saveDir]
+        callPython(fn, args, function (result) {
+            if (mode === "night" && result) page.lastNight = String(result[1])
             page.openGroups = Math.max(0, page.openGroups - 1)
             if (result && result[0]) {
                 console.log("FastShot " + mode + " " + g.total + ": " + result[0] + " (" + result[1] + ")")
@@ -976,7 +986,7 @@ Page {
                + (lux >= 0 ? Math.round(lux) + " lux" : (lightSensor ? "no reading yet" : "no sensor"))
                + (dark ? " (dark)" : "")
                + "; night shot " + (cfg.nightFrames >= 2 ? cfg.nightFrames + " photos" : "off")
-               + ", " + nightShots + " this session"
+               + ", " + nightShots + " this session" + (lastNight !== "" ? "; last: " + lastNight : "")
                + "; brightness asked " + cfg.evCompensation + " EV, camera has "
                + camera.exposure.exposureCompensation + " EV")
         t.push("Focus timing: " + stat(focusTimes) + " ms until sharp, " + focusTimeouts
@@ -1071,6 +1081,7 @@ Page {
                      + " photos unfinished, ready " + camera.imageCapture.ready + "), restarting it")
         inFlight = 0
         pendingShots = 0
+        nightUnder = false
         presses = []
         shots = ({})
         holding = false
@@ -2046,7 +2057,7 @@ Page {
         focus.focusMode: Camera.FocusContinuous
         focus.focusPointMode: Camera.FocusPointAuto
         // Brightness correction in EV. Whether the camera driver supports it shows in Camera info.
-        exposure.exposureCompensation: cfg.evCompensation
+        exposure.exposureCompensation: cfg.evCompensation - (page.nightUnder ? 1.0 : 0)
 
         imageCapture {
             onReadyChanged: page.cameraReady()

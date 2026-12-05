@@ -129,15 +129,27 @@ Page {
                 label: qsTr("Night shot")
                 currentIndex: page.cfg.nightFrames >= 5 ? 3 : page.cfg.nightFrames === 4 ? 2
                               : page.cfg.nightFrames === 3 ? 1 : 0
-                description: qsTr("In the dark (light sensor under 10 lux) one press takes several photos, "
-                                  + "lines them up and averages them: less noise, hold still for about 3 s. "
-                                  + "Only with Multi-shot: Single. \"N4\" on the shutter shows it is on.")
+                description: qsTr("In the dark (light sensor under 10 lux) one press takes 2 more photos "
+                                  + "than this, keeps the sharpest, lines them up and merges them (moving "
+                                  + "things are taken from one photo, no ghosts): less noise, hold still "
+                                  + "for about 4 s. Only with Multi-shot: Single. \"N4\" on the shutter "
+                                  + "shows it is on.")
                 menu: ContextMenu {
                     MenuItem { text: qsTr("Off"); onClicked: page.cfg.nightFrames = 0 }
                     MenuItem { text: qsTr("3 photos"); onClicked: page.cfg.nightFrames = 3 }
                     MenuItem { text: qsTr("4 photos"); onClicked: page.cfg.nightFrames = 4 }
                     MenuItem { text: qsTr("5 photos"); onClicked: page.cfg.nightFrames = 5 }
                 }
+            }
+
+            TextSwitch {
+                text: qsTr("Night shot: take darker, then brighten")
+                enabled: page.cfg.nightFrames >= 2
+                checked: page.cfg.nightUnder
+                description: qsTr("The photos are taken 1 EV darker so lamps and signs keep their detail; "
+                                  + "the merge brightens the result again. Off if the camera ignores it "
+                                  + "(Camera info shows the darkening it saw).")
+                onCheckedChanged: page.cfg.nightUnder = checked
             }
 
             ComboBox {

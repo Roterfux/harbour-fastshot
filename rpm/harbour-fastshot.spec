@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    53
+Release:    54
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 05 2026 FastShot contributors - 0.4.0-54
+- Night shot merge: 2 extra photos, the sharpest kept (lucky frames), taken 1 EV darker and
+  brightened again with a curve, merged without ghosts (each photo only where it agrees with
+  the sharpest within the measured noise), night white balance against orange light.
 * Sat Dec 05 2026 FastShot contributors - 0.4.0-53
 - Night shot: in the dark (under 10 lux) one press takes 4 photos (setting: off/3/4/5) and
   stacks them for less noise.

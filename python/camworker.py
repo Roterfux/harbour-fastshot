@@ -728,6 +728,36 @@ def stack_photos(paths, dest_dir=None):
     return [out_path, len(existing)]
 
 
+def night_merge(paths, dest_dir=None, normal_ev=0.0, keep=4):
+    """Night shot (0.4.0-54, see nightmerge.py): the sharpest `keep` photos, lined up, merged
+    without ghosts, lifted and white-balanced. Deletes the originals.
+    Returns [result_path, report text]."""
+    import json
+    import nightmerge
+    dest_dir = _plain(dest_dir) if dest_dir else camera_dir()
+    existing = [_plain(p) for p in paths if os.path.exists(_plain(p))]
+    if not existing:
+        return ["", "no photos"]
+    if len(existing) == 1:
+        return [_move(existing[0], dest_dir), "1 photo"]
+    out, exif, report = nightmerge.merge(existing, float(normal_ev), int(keep), _align_and_open)
+    out_path = _unique(dest_dir, os.path.basename(existing[0]))
+    save_kw = {"quality": 92}
+    if exif:
+        save_kw["exif"] = exif
+    out.save(out_path + ".part", "JPEG", **save_kw)
+    os.replace(out_path + ".part", out_path)
+    out.close()
+    for p in existing:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    text = json.dumps(report)
+    print("FastShot night shot: " + text)
+    return [out_path, text]
+
+
 def superres_photos(paths, dest_dir=None):
     """Stack frames at 2x resolution for super-resolution. Returns [result_path, frame_count]."""
     from PIL import Image
