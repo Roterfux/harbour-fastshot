@@ -126,6 +126,21 @@ Page {
             }
 
             ComboBox {
+                label: qsTr("Night shot")
+                currentIndex: page.cfg.nightFrames >= 5 ? 3 : page.cfg.nightFrames === 4 ? 2
+                              : page.cfg.nightFrames === 3 ? 1 : 0
+                description: qsTr("In the dark (light sensor under 10 lux) one press takes several photos, "
+                                  + "lines them up and averages them: less noise, hold still for about 3 s. "
+                                  + "Only with Multi-shot: Single. \"N4\" on the shutter shows it is on.")
+                menu: ContextMenu {
+                    MenuItem { text: qsTr("Off"); onClicked: page.cfg.nightFrames = 0 }
+                    MenuItem { text: qsTr("3 photos"); onClicked: page.cfg.nightFrames = 3 }
+                    MenuItem { text: qsTr("4 photos"); onClicked: page.cfg.nightFrames = 4 }
+                    MenuItem { text: qsTr("5 photos"); onClicked: page.cfg.nightFrames = 5 }
+                }
+            }
+
+            ComboBox {
                 label: qsTr("Brightness")
                 currentIndex: page.cfg.evCompensation < -0.3 ? 0 : page.cfg.evCompensation > 1 ? 3
                               : page.cfg.evCompensation > 0.3 ? 2 : 1

@@ -131,6 +131,7 @@ Page {
         property bool streamArmed: false
         property int streamPreviewFix: 0        // extra turn of that preview (dconf), if it is wrong
         property bool fastBurst: false          // experimental (0.4.0-52): hold = preview-stream burst
+        property int nightFrames: 4             // night shot: photos stacked per press in the dark, 0 = off
         property int burstN: 3                 // 2..5: how many frames per press
         property bool steadyShot: false
         property real steadyLimit: 6            // degrees per second that count as "steady"
@@ -322,8 +323,14 @@ Page {
         if (presses.length > maxPending) presses.shift()
         holdEnhancing(5)
         // Best-of / stack: one press takes several photos (single shots only, not during a hold-burst)
-        if (cfg.burstMode !== "single" && cfg.burstMode !== "panorama" && !holding && groupSlots === 0)
-            startGroup()
+        if (cfg.burstMode !== "single" && cfg.burstMode !== "panorama" && !holding && groupSlots === 0) {
+            startGroup(cfg.burstMode, cfg.burstN)
+        } else if (nightShotNow && !holding && groupSlots === 0) {
+            // Night shot (0.4.0-53): in the dark one press takes cfg.nightFrames photos and
+            // stacks them (lined up to the pixel), about half the noise with 4
+            nightShots += 1
+            startGroup("stack", cfg.nightFrames)
+        }
         steadySkipFocus = !!skipFocus
         // Steady shot: wait (at most 0.7 s) until the phone stops shaking, then go on
         if (cfg.steadyShot && !holding && !steadying && gyro) {
@@ -467,11 +474,16 @@ Page {
     property var groups: ({})           // group id -> { files: [], failed: 0 }
     property int openGroups: 0
 
-    function startGroup() {
-        var n = Math.max(2, Math.min(5, cfg.burstN))
+    property int groupTotal: 0          // photos in the current group (shutter counter)
+    property int nightShots: 0          // night shots this session (Camera info)
+
+    // mode: "best", "stack", ... (cfg.burstMode, or "stack" for a night shot)
+    function startGroup(mode, count) {
+        var n = Math.max(2, Math.min(5, count))
         currentGroup += 1
         groupSlots = n
-        groups[currentGroup] = { files: [], failed: 0, total: n }
+        groupTotal = n
+        groups[currentGroup] = { files: [], failed: 0, total: n, mode: mode }
         openGroups += 1
         if (pendingShots + (n - 1) <= maxPending) pendingShots += (n - 1)
     }
@@ -483,7 +495,7 @@ Page {
         else g.failed += 1
         if (g.files.length + g.failed < g.total) return
         delete groups[group]
-        var mode = cfg.burstMode
+        var mode = g.mode || cfg.burstMode
         var fn = mode === "stack" ? "camworker.stack_photos"
                : mode === "superres" ? "camworker.superres_photos"
                : mode === "hdr" ? "camworker.hdr_merge"
@@ -963,6 +975,8 @@ Page {
         t.push("Light sensor: "
                + (lux >= 0 ? Math.round(lux) + " lux" : (lightSensor ? "no reading yet" : "no sensor"))
                + (dark ? " (dark)" : "")
+               + "; night shot " + (cfg.nightFrames >= 2 ? cfg.nightFrames + " photos" : "off")
+               + ", " + nightShots + " this session"
                + "; brightness asked " + cfg.evCompensation + " EV, camera has "
                + camera.exposure.exposureCompensation + " EV")
         t.push("Focus timing: " + stat(focusTimes) + " ms until sharp, " + focusTimeouts
@@ -1682,6 +1696,9 @@ Page {
     // each shot" skips its extra search there (the search sometimes took up to the full wait)
     readonly property bool brightLight: lux >= 300
     readonly property bool focusFirst: (cfg.focusBeforeShot && !brightLight) || dark
+    // Night shot: dark (light sensor under 10 lux), single shots, photo mode, back or front
+    readonly property bool nightShotNow: cfg.nightFrames >= 2 && dark && cfg.burstMode === "single"
+                                         && !videoMode && cfg.enhanceMode !== "document"
 
     function createLightSensor() {
         if (lightSensor) return
@@ -2793,7 +2810,7 @@ Page {
                 anchors.centerIn: parent
                 visible: (page.holding && page.burstCount > 0) || page.groupSlots > 0 || page.fastBursting
                 text: page.groupSlots > 0
-                      ? (cfg.burstN - page.groupSlots) + "/" + cfg.burstN
+                      ? (page.groupTotal - page.groupSlots) + "/" + page.groupTotal
                       : page.burstCount
                 color: "black"
                 font.pixelSize: page.groupSlots > 0 ? Theme.fontSizeMedium : Theme.fontSizeLarge
@@ -2801,8 +2818,10 @@ Page {
             }
             Label {
                 anchors { bottom: parent.bottom; bottomMargin: 2; horizontalCenter: parent.horizontalCenter }
-                visible: cfg.burstMode !== "single" && !page.videoMode && !page.holding && page.groupSlots === 0
-                text: cfg.burstMode === "panorama" ? "PANO"
+                visible: (cfg.burstMode !== "single" || page.nightShotNow) && !page.videoMode
+                         && !page.holding && page.groupSlots === 0
+                text: page.nightShotNow ? "N" + cfg.nightFrames
+                      : cfg.burstMode === "panorama" ? "PANO"
                       : (cfg.burstMode === "best" ? "B" : cfg.burstMode === "superres" ? "SR"
                          : cfg.burstMode === "hdr" ? "HD" : "S") + cfg.burstN
                 color: Qt.rgba(0, 0, 0, 0.6)

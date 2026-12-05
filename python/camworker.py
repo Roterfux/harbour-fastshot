@@ -628,6 +628,34 @@ def _find_offset(ref_small, img_small, search=8):
     return best_dx, best_dy
 
 
+def _refine_offset(ref_l, img_l, dx, dy, radius):
+    """Full-resolution fine-tuning of a coarse offset (0.4.0-53): the coarse search works on a
+    ~200 px copy, so at 12 MP it is only right to about 15 px, which blurred stacks. Compares a
+    512 px patch from the middle, first in steps of 2 over +-radius, then +-1."""
+    from PIL import ImageChops, ImageStat
+    w, h = ref_l.size
+    half = min(256, w // 4, h // 4)
+    cx, cy = w // 2, h // 2
+    box = (cx - half, cy - half, cx + half, cy + half)
+    ref_patch = ref_l.crop(box)
+
+    def score(ox, oy):
+        # the patch of img that lands on `box` after ImageChops.offset(img, ox, oy)
+        patch = img_l.crop((box[0] - ox, box[1] - oy, box[2] - ox, box[3] - oy))
+        return ImageStat.Stat(ImageChops.difference(ref_patch, patch)).mean[0]
+
+    best = (score(dx, dy), dx, dy)
+    for step, r in ((2, radius), (1, 1)):
+        bx, by = best[1], best[2]
+        for oy in range(by - r, by + r + 1, step):
+            for ox in range(bx - r, bx + r + 1, step):
+                if (ox, oy) != (bx, by):
+                    s = score(ox, oy)
+                    if s < best[0]:
+                        best = (s, ox, oy)
+    return best[1], best[2]
+
+
 def _align_and_open(existing):
     """Load frames, align to first frame. Returns (frames list, exif_bytes, ref_size, scale)."""
     from PIL import Image, ImageChops
@@ -638,6 +666,7 @@ def _align_and_open(existing):
     w, h = ref_rgb.size
     scale = max(1, min(w, h) // 200)
     ref_small = ref_rgb.resize((w // scale, h // scale), Image.BOX).convert("L")
+    ref_l = ref_rgb.convert("L") if scale > 1 else None
     frames = [ref_rgb]
     for path in existing[1:]:
         im = Image.open(path)
@@ -648,6 +677,8 @@ def _align_and_open(existing):
         img_small = img.resize(ref_small.size, Image.BOX).convert("L")
         dx, dy = _find_offset(ref_small, img_small)
         fdx, fdy = dx * scale, dy * scale
+        if ref_l is not None:
+            fdx, fdy = _refine_offset(ref_l, img.convert("L"), fdx, fdy, scale // 2 + 1)
         if fdx or fdy:
             aligned = ImageChops.offset(img, fdx, fdy)
             img.close()

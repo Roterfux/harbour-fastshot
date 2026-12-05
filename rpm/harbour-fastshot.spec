@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    52
+Release:    53
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,11 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 05 2026 FastShot contributors - 0.4.0-53
+- Night shot: in the dark (under 10 lux) one press takes 4 photos (setting: off/3/4/5) and
+  stacks them for less noise.
+- Stacks (also Multi-shot Stack) are lined up to the pixel: the old search was only right to
+  about 15 px at 12 MP, which blurred them.
 * Fri Dec 04 2026 FastShot contributors - 0.4.0-52
 - Experimental fast burst: holding the shutter saves 10 preview-stream photos a second
   (1920x1440 or 1920x1080), with a small picture on screen.
