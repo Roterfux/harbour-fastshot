@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    54
+Release:    55
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
 Source0:    %{name}-%{version}.tar.bz2
@@ -50,6 +50,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 05 2026 FastShot contributors - 0.4.0-55
+- Preview-stream video: droidvenc would not link to the viewfinder frames on the phone; also
+  try them converted to NV12/I420/YV12/NV21, and openh264enc. Camera info shows which frames
+  the camera gives and the encoder takes.
 * Sat Dec 05 2026 FastShot contributors - 0.4.0-54
 - Night shot merge: 2 extra photos, the sharpest kept (lucky frames), taken 1 EV darker and
   brightened again with a curve, merged without ghosts (each photo only where it agrees with

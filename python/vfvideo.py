@@ -69,6 +69,21 @@ def _first(names):
     return ""
 
 
+def _template_caps(element, pad):
+    """The caps a pad template of an element allows, short (Camera info: why a link fails)."""
+    try:
+        factory = _gst().ElementFactory.find(element)
+        if factory is None:
+            return ""
+        for t in factory.get_static_pad_templates():
+            if t.name_template == pad:
+                text = t.get_caps().to_string()
+                return text if len(text) < 400 else text[:400] + "..."
+    except Exception as exc:
+        return "? (%s)" % exc
+    return ""
+
+
 def probe():
     """Which GStreamer parts this phone has (Camera info)."""
     try:
@@ -80,6 +95,10 @@ def probe():
               "valve", "appsink"):
         parts.append("%s %s" % (n, "yes" if _have(n) else "no"))
     parts.append("aac " + (_first(AAC) or "none"))
+    for name, pad in (("droidcamsrc", "vfsrc"), ("droidvenc", "sink")):
+        caps = _template_caps(name, pad)
+        if caps:
+            parts.append("%s %s takes %s" % (name, pad, caps))
     text = ", ".join(parts)
     if _last["used"]:
         text += "; worked: " + _last["used"]
@@ -124,11 +143,19 @@ def _variants(device, w, h, audio, preview=False):
     if _have("x264enc"):
         venc.append(("x264enc", "videoconvert ! x264enc name=venc speed-preset=ultrafast tune=zerolatency "
                                 "bitrate=%d" % (VIDEO_BITRATE // 1000)))
+    if _have("openh264enc"):
+        venc.append(("openh264enc", "videoconvert ! openh264enc name=venc bitrate=%d" % VIDEO_BITRATE))
     caps = [
         ("droidmem", "video/x-raw(memory:DroidMediaQueueBuffer),width=%d,height=%d ! " % (w, h)),
         ("raw", "video/x-raw,width=%d,height=%d ! " % (w, h)),
         ("any", ""),
     ]
+    # 0.4.0-55: on the phone droidvenc would not link to the viewfinder frames as they come
+    # ("could not link queue to venc"), so also try them converted to a plain format it may take
+    if _have("videoconvert"):
+        for fmt in ("NV12", "I420", "YV12", "NV21"):
+            caps.append(("%s converted" % fmt,
+                         "videoconvert ! video/x-raw,format=%s,width=%d,height=%d ! " % (fmt, w, h)))
     aenc = _first(AAC) if audio else ""
     can_preview = preview and _can_preview()
     can_snap = can_preview and _have("valve") and _have("appsink")
@@ -136,8 +163,8 @@ def _variants(device, w, h, audio, preview=False):
     for mode in (2, 1):                        # 2 = video mode, 1 = image mode
         for cname, cap in caps:
             for vname, vtext in venc:
-                if vname == "x264enc" and cname == "droidmem":
-                    continue                   # software encoder cannot read the droid buffers
+                if vname != "droidvenc" and (cname == "droidmem" or "converted" in cname):
+                    continue                   # software encoders convert themselves
                 src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %s" % (device, mode, cap)
                 enc = "queue ! %s ! h264parse name=parse ! queue ! mux. " % vtext
                 looks = [(False, src + enc)]
@@ -306,6 +333,8 @@ def _launch(kind, variants, tail, cleanup, rotation=0):
         pipe.set_state(Gst.State.NULL)
         time.sleep(0.3)                       # let the camera close before the next try
         cleanup()
+    if len(_last["tried"]) > 1:
+        error = "all %d ways failed, last: %s" % (len(_last["tried"]), error)
     _last["error"] = "%s: %s" % (kind, error)
     return None, "", error
 
