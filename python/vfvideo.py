@@ -48,6 +48,19 @@ def _send(*args):
         pyotherside.send(*args)
 
 
+LOG_FILE = os.path.join(os.path.dirname(STATE_FILE), "stream.log")   # 0.4.0-58: what happened
+
+
+def note(text, fresh=False):
+    """One timed line in stream.log (QML calls it too); fresh=True starts the file anew."""
+    try:
+        os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
+        with open(LOG_FILE, "w" if fresh else "a") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), text))
+    except OSError:
+        pass
+
+
 def _gst():
     global _Gst
     if _Gst is None:
@@ -316,7 +329,10 @@ class _SoftEncoder:
             ob.pts = ob.dts = pts
             ob.duration = buf.duration
             self.encoded += 1
+            if self.encoded % 150 == 1:
+                note("openh264: %d frames, %d encoded, %d bytes last" % (self.frames, self.encoded, n))
             if src.emit("push-buffer", ob) != Gst.FlowReturn.OK:
+                note("openh264: push-buffer refused")
                 break
 
     def finish(self):
@@ -516,6 +532,7 @@ def _launch(kind, variants, tail, cleanup, rotation=0, size=(0, 0)):
     _last["tried"] = []
     error = ""
     for name, text in variants:
+        note("trying: " + name)
         # 0.4.0-56: the phone's droidcamsrc refused "camera-device" in the pipeline text, so the
         # camera number and mode are set after building, and only when the element has them
         props = re.search(r"camera-device=(\d+) mode=(\d+) ", text)
@@ -563,6 +580,7 @@ def _launch(kind, variants, tail, cleanup, rotation=0, size=(0, 0)):
             return pipe, name, "", soft
         error = "%s: %s" % (name, problem)
         _last["tried"].append(error)
+        note("failed: " + error)
         print("FastShot stream %s: %s" % (kind, error))
         pipe.set_state(Gst.State.NULL)
         time.sleep(0.3)                       # let the camera close before the next try
@@ -617,8 +635,10 @@ def start(path, device, width, height, rotation=0, audio=True, preview=True):
     """Start recording to `path`. Returns ["", variant] on success, [error, ""] otherwise.
     The variant's name contains "preview" when small pictures for the screen are coming (and
     then snap() works too, if the phone has valve and appsink)."""
+    note("start %s %dx%d device %s" % (os.path.basename(path), int(width), int(height), device), fresh=True)
     why = _ready_to_start()
     if why:
+        note("not started: " + why)
         return [why, ""]
     if not _have("mp4mux") or not _have("h264parse"):
         _last["error"] = "missing GStreamer parts (" + probe() + ")"
@@ -635,11 +655,15 @@ def start(path, device, width, height, rotation=0, audio=True, preview=True):
             os.remove(path)
         except OSError:
             pass
-    pipe, name, error, soft = _launch("video", variants, "mp4mux name=mux ! filesink async=false location=\"%s\"" % path,
+    # 0.4.0-58: fragmented MP4, so a recording stays playable when the app is closed or dies
+    pipe, name, error, soft = _launch("video", variants,
+                                      "mp4mux name=mux fragment-duration=2000 ! filesink async=false location=\"%s\"" % path,
                                       cleanup, rotation, (int(width), int(height)))
     if pipe is None:
+        note("not started: " + error)
         return [error, ""]
     _begin(pipe, kind="video", path=path, variant=name, rotation=int(rotation), soft=soft)
+    note("started: " + name + ", answer goes to the screen")
     return ["", name]
 
 
@@ -678,6 +702,7 @@ def stop():
     pipe.set_state(Gst.State.NULL)
     _clear_previews()
     ok = os.path.exists(path) and os.path.getsize(path) > 0
+    note("stopped: %s %s" % (_last["used"], err))
     if not ok:
         return ["", err or "no file was written"]
     return [path, err]

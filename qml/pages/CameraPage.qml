@@ -1899,6 +1899,7 @@ Page {
         id: streamStartDelay
         interval: 700                   // the camera must be closed before GStreamer opens it
         onTriggered: py.call("vfvideo.start", page.streamJob, function (r) {
+            py.call("vfvideo.note", ["screen got the answer: " + (r ? r[0] + " / " + r[1] : "none")])
             page.streamBusy = false
             page.updateStreamProbe()
             if (r && r[0] === "") {
@@ -1917,6 +1918,7 @@ Page {
     }
 
     function stopStreamVideo() {
+        if (pyReady) py.call("vfvideo.note", ["stop tapped, recording " + streamRecording + ", busy " + streamBusy])
         if (!streamRecording || streamBusy) return
         streamBusy = true
         py.call("vfvideo.stop", [], function (r) {

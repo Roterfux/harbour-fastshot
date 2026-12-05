@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    57
+Release:    58
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -55,6 +55,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 05 2026 FastShot contributors - 0.4.0-58
+- Preview-stream video: fragmented MP4, so a recording stays playable when the app is closed
+  before Stop; stream.log in the app's data folder records each step (start, ways tried,
+  encoder frames, the screen getting the answer, stop).
 * Sat Dec 05 2026 FastShot contributors - 0.4.0-57
 - Preview-stream video: the phone's droidvenc only takes the camera's recording output, so the
   viewfinder frames now go to FastShot's own openh264 encoder (lib/libfsh264.so, BSD-2-Clause)
