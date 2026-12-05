@@ -1,3 +1,5 @@
 RPMS/
 __pycache__/
 *.pyc
+build/
+lib/libfsh264.so

@@ -153,12 +153,8 @@ def _variants(device, w, h, audio, preview=False):
         ("raw", "video/x-raw,width=%d,height=%d ! " % (w, h)),
         ("any", ""),
     ]
-    # 0.4.0-55: on the phone droidvenc would not link to the viewfinder frames as they come
-    # ("could not link queue to venc"), so also try them converted to a plain format it may take
-    if _have("videoconvert"):
-        for fmt in ("NV12", "I420", "YV12", "NV21"):
-            caps.append(("%s converted" % fmt,
-                         "videoconvert ! video/x-raw,format=%s,width=%d,height=%d ! " % (fmt, w, h)))
+    # (0.4.0-55 tried converted frames for droidvenc: it only takes DroidVideoMetaData, i.e. the
+    # camera's recording output - see _vidsrc_variants - so those are gone again in -57)
     aenc = _first(AAC) if audio else ""
     can_preview = preview and _can_preview()
     can_snap = can_preview and _have("valve") and _have("appsink")
@@ -182,7 +178,158 @@ def _variants(device, w, h, audio, preview=False):
                         out.append((name + ", " + aenc, video + audio_part))
                     out.append((name + ", no sound", video))
     out.sort(key=lambda v: 0 if ", preview" in v[0] else 1)     # stable: the rest keeps its order
+    first = _vidsrc_variants(device, w, h, aenc, can_preview, can_snap)
+    first += _soft_variants(device, w, h, aenc, can_preview, can_snap)
+    return first + out
+
+
+def _audio_part(aenc):
+    return ("pulsesrc ! queue ! audioconvert ! audioresample ! %s ! queue ! mux. " % aenc) if aenc else ""
+
+
+def _with_audio(out, name, video, aenc):
+    if aenc:
+        out.append((name + ", " + aenc, video + _audio_part(aenc)))
+    out.append((name + ", no sound", video))
+
+
+def _vidsrc_variants(device, w, h, aenc, can_preview, can_snap):
+    """0.4.0-57: the camera's own recording output (vidsrc) straight into droidvenc, in our own
+    pipeline. Most likely fails like the camera app's recording (-22): then no frames come and
+    the next way is tried."""
+    if not _have("droidvenc"):
+        return []
+    src = "droidcamsrc name=src camera-device=%d mode=2 " % device
+    enc = "src.vidsrc ! queue ! droidvenc name=venc ! h264parse name=parse ! queue ! mux. "
+    out = []
+    if can_preview:
+        extra = "t. ! " + _snap_branch() if can_snap else ""
+        _with_audio(out, "vidsrc, droidvenc, preview",
+                    src + "src.vfsrc ! tee name=t t. ! " + _preview_branch(w, h) + extra + enc, aenc)
+    _with_audio(out, "vidsrc, droidvenc",
+                src + "src.vfsrc ! queue leaky=downstream max-size-buffers=1 ! fakesink sync=false " + enc, aenc)
     return out
+
+
+def _soft_variants(device, w, h, aenc, can_preview, can_snap):
+    """0.4.0-57: viewfinder frames -> FastShot's own openh264 encoder (lib/libfsh264.so, fed from
+    Python) -> appsrc -> MP4. The phone has no software H.264 encoder in GStreamer."""
+    if _soft_lib() is None or not (_have("appsink") and _have("appsrc")):
+        return []
+    frames = ("queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale ! "
+              "video/x-raw,format=I420,width=%d,height=%d ! appsink name=frames max-buffers=1 drop=true "
+              "sync=false " % (w, h))
+    enc = ("appsrc name=h264src is-live=true format=time do-timestamp=false "
+           "caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse name=parse ! queue ! mux. ")
+    out = []
+    for mode in (2, 1):
+        src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! " % (device, mode)
+        if can_preview:
+            extra = "t. ! " + _snap_branch() if can_snap else ""
+            _with_audio(out, "mode %d, openh264, preview" % mode,
+                        src + "tee name=t t. ! " + frames + "t. ! " + _preview_branch(w, h) + extra + enc, aenc)
+        _with_audio(out, "mode %d, openh264" % mode, src + frames + enc, aenc)
+    out.sort(key=lambda v: 0 if ", preview" in v[0] else 1)
+    return out
+
+
+# --------------------------------------------------------------------------- own H.264 encoder
+
+_soft = {"lib": None, "tried": False}
+
+
+def _soft_lib():
+    """lib/libfsh264.so next to the python folder (FASTSHOT_H264_LIB for the tests), or None."""
+    if _soft["tried"]:
+        return _soft["lib"]
+    _soft["tried"] = True
+    import ctypes
+    path = os.environ.get("FASTSHOT_H264_LIB") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "lib", "libfsh264.so")
+    try:
+        lib = ctypes.CDLL(path)
+        lib.fsh_open.restype = ctypes.c_void_p
+        lib.fsh_open.argtypes = [ctypes.c_int] * 5
+        lib.fsh_encode.restype = ctypes.c_int
+        lib.fsh_encode.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_longlong, ctypes.c_int,
+                                   ctypes.c_void_p, ctypes.c_int]
+        lib.fsh_close.argtypes = [ctypes.c_void_p]
+        _soft["lib"] = lib
+    except (OSError, AttributeError) as exc:
+        print("FastShot stream video: no own H.264 encoder: %s" % exc)
+    return _soft["lib"]
+
+
+class _SoftEncoder:
+    """Pulls I420 frames from the "frames" appsink, encodes them, pushes them to "h264src"."""
+
+    def __init__(self, pipe, w, h):
+        import ctypes
+        self.pipe, self.w, self.h = pipe, w, h
+        lib = _soft_lib()
+        threads = max(1, min(4, os.cpu_count() or 1))
+        rate = int(VIDEO_BITRATE * (w * h) / (1920.0 * 1080))
+        self.handle = lib.fsh_open(w, h, 30, rate, threads)
+        if not self.handle:
+            raise RuntimeError("openh264 would not start for %dx%d" % (w, h))
+        self.out = ctypes.create_string_buffer(w * h * 2)
+        self.stop_flag = threading.Event()
+        self.frames = self.encoded = 0
+        self.error = ""
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def _run(self):
+        Gst = _gst()
+        lib = _soft_lib()
+        sink, src = self.pipe.get_by_name("frames"), self.pipe.get_by_name("h264src")
+        need = self.w * self.h * 3 // 2
+        key = 1
+        while not self.stop_flag.is_set():
+            sample = sink.emit("try-pull-sample", 200 * Gst.MSECOND)
+            if sample is None:
+                continue
+            buf = sample.get_buffer()
+            ok, info = buf.map(Gst.MapFlags.READ)
+            if not ok:
+                continue
+            try:
+                data = bytes(info.data)
+            finally:
+                buf.unmap(info)
+            if len(data) < need:
+                self.error = "frame of %d bytes, expected %d" % (len(data), need)
+                continue
+            self.frames += 1
+            pts = buf.pts
+            n = lib.fsh_encode(self.handle, data, (pts // 1000000) if pts != Gst.CLOCK_TIME_NONE else 0,
+                               key, self.out, len(self.out))
+            key = 0
+            if n < 0:
+                self.error = "openh264 error %d" % n
+                continue
+            if n == 0:
+                continue
+            ob = Gst.Buffer.new_wrapped(self.out.raw[:n])
+            ob.pts = ob.dts = pts
+            ob.duration = buf.duration
+            self.encoded += 1
+            if src.emit("push-buffer", ob) != Gst.FlowReturn.OK:
+                break
+
+    def finish(self):
+        """Stop pulling, send the end of the video stream, free the encoder."""
+        self.stop_flag.set()
+        self.thread.join(3.0)
+        try:
+            self.pipe.get_by_name("h264src").emit("end-of-stream")
+        except Exception:
+            pass
+        if self.handle and not self.thread.is_alive():    # never free it under a running encode
+            _soft_lib().fsh_close(self.handle)
+            self.handle = None
 
 
 def _burst_variants(device, w, h, pattern):
@@ -328,8 +475,41 @@ def _src_props():
         return "? (%s)" % exc
 
 
-def _launch(kind, variants, tail, cleanup, rotation=0):
-    """Try the variants (the last one that worked first); keep the first that plays."""
+def _first_data(pipe, element, timeout):
+    """True when `element` puts out a buffer within `timeout` s."""
+    Gst = _gst()
+    got = threading.Event()
+
+    def probe(pad, info):
+        got.set()
+        return Gst.PadProbeReturn.REMOVE
+    el = pipe.get_by_name(element)
+    if el is None:
+        return False
+    el.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, probe)
+    return got.wait(timeout)
+
+
+def _start_extras(pipe, name, soft):
+    """After PLAYING: the own encoder (started before PLAYING: the file sink waits for its
+    data) must deliver, or the recording output is started. Returns "" or why not."""
+    if soft is not None:
+        if not _first_data(pipe, "parse", 4.0):
+            return "no video came from the own encoder" + (" (%s)" % soft.error if soft.error else "")
+        return ""
+    if name.startswith("vidsrc"):
+        try:
+            pipe.get_by_name("src").emit("start-capture")
+        except Exception as exc:
+            return "start-capture: %s" % exc
+        if not _first_data(pipe, "venc", 3.0):
+            return "no frames from the camera's recording output"
+    return ""
+
+
+def _launch(kind, variants, tail, cleanup, rotation=0, size=(0, 0)):
+    """Try the variants (the last one that worked first); keep the first that plays.
+    Returns (pipe, name, error, own encoder or None)."""
     Gst = _gst()
     known = _load_variant(kind)
     variants = sorted(variants, key=lambda v: 0 if v[0] == known else 1)
@@ -352,15 +532,35 @@ def _launch(kind, variants, tail, cleanup, rotation=0):
         venc = pipe.get_by_name("venc")
         if venc is not None and venc.find_property("target-bitrate") is not None:
             venc.set_property("target-bitrate", VIDEO_BITRATE)
+        soft = None
+        if pipe.get_by_name("h264src") is not None:
+            try:
+                soft = _SoftEncoder(pipe, *size)
+            except Exception as exc:
+                error = "%s: %s" % (name, exc)
+                _last["tried"].append(error)
+                continue
         pipe.set_state(Gst.State.PLAYING)
+        if soft is not None:
+            soft.start()
         _tag_rotation(pipe, int(rotation))
         problem = _bus_error(pipe, START_WAIT)
+        if problem == "":
+            try:
+                problem = _start_extras(pipe, name, soft)
+            except Exception as exc:
+                problem = str(exc)
+            if problem == "":
+                problem = _bus_error_now(pipe)
+        if problem and soft is not None:
+            soft.finish()
+            soft = None
         if problem == "":
             _last["used"] = "%s: %s" % (kind, name)
             _last["error"] = ""
             _save_variant(name, kind)
             print("FastShot stream %s: running with %s" % (kind, name))
-            return pipe, name, ""
+            return pipe, name, "", soft
         error = "%s: %s" % (name, problem)
         _last["tried"].append(error)
         print("FastShot stream %s: %s" % (kind, error))
@@ -371,17 +571,27 @@ def _launch(kind, variants, tail, cleanup, rotation=0):
         # the different reasons, each once (the variant names left out)
         reasons = []
         for t in _last["tried"]:
-            r = t.split(": ", 1)[-1]
+            r = re.sub(r"(queue|tee|capsfilter)\d+", r"\1", t.split(": ", 1)[-1])
             if r not in reasons:
                 reasons.append(r)
         error = "all %d ways failed: %s" % (len(_last["tried"]), " | ".join(reasons[:4]))
     _last["error"] = "%s: %s" % (kind, error)
-    return None, "", error
+    return None, "", error, None
 
 
-def _begin(pipe, **fields):
+def _bus_error_now(pipe):
+    """An error already waiting on the bus, or ""."""
+    Gst = _gst()
+    msg = pipe.get_bus().pop_filtered(Gst.MessageType.ERROR)
+    if msg is None:
+        return ""
+    err, _ = msg.parse_error()
+    return "%s (%s)" % (err.message, msg.src.get_name() if msg.src else "?")
+
+
+def _begin(pipe, soft=None, **fields):
     with _lock:
-        _rec.update(pipe=pipe, started=time.time(), error="", frames=0, **fields)
+        _rec.update(pipe=pipe, started=time.time(), error="", frames=0, soft=soft, **fields)
     threading.Thread(target=_watch, args=(pipe,), daemon=True).start()
 
 
@@ -425,11 +635,11 @@ def start(path, device, width, height, rotation=0, audio=True, preview=True):
             os.remove(path)
         except OSError:
             pass
-    pipe, name, error = _launch("video", variants, "mp4mux name=mux ! filesink location=\"%s\"" % path,
-                                cleanup, rotation)
+    pipe, name, error, soft = _launch("video", variants, "mp4mux name=mux ! filesink async=false location=\"%s\"" % path,
+                                      cleanup, rotation, (int(width), int(height)))
     if pipe is None:
         return [error, ""]
-    _begin(pipe, kind="video", path=path, variant=name, rotation=int(rotation))
+    _begin(pipe, kind="video", path=path, variant=name, rotation=int(rotation), soft=soft)
     return ["", name]
 
 
@@ -439,10 +649,20 @@ def stop():
         pipe, path, err, kind = _rec["pipe"], _rec["path"], _rec["error"], _rec["kind"]
         if kind != "video":
             return ["", "not recording"]
-        _rec.update(pipe=None, path="", error="", kind="")
+        soft = _rec.get("soft")
+        _rec.update(pipe=None, path="", error="", kind="", soft=None)
     if pipe is None:
         return ["", "not recording"]
     Gst = _gst()
+    if soft is not None:
+        soft.finish()                                 # last frames out, then its end of stream
+        _last["used"] += " (%d frames, %d encoded%s)" % (
+            soft.frames, soft.encoded, ", " + soft.error if soft.error else "")
+    elif _rec.get("variant", "").startswith("vidsrc"):
+        try:
+            pipe.get_by_name("src").emit("stop-capture")
+        except Exception:
+            pass
     if not err:
         valve = pipe.get_by_name("snapvalve")
         if valve is not None:                         # a closed valve also stops the end of stream
@@ -555,7 +775,7 @@ def burst_start(work_dir, device, width, height, rotation=0):
                 os.remove(f)
             except OSError:
                 pass
-    pipe, name, error = _launch("burst", variants, "", cleanup)
+    pipe, name, error, _ = _launch("burst", variants, "", cleanup)
     if pipe is None:
         return [error, ""]
     _begin(pipe, kind="burst", path=stamp, pattern=pattern, variant=name, rotation=int(rotation))

@@ -1,11 +1,14 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    56
+Release:    57
 License:    GPLv3+
-# Built for aarch64 only (the phone), with rpmbuild --target aarch64; no compiled code inside
+# Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
+# lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
+# with the Sailfish SDK and already stripped: the PC's strip cannot read aarch64 files
 Source0:    %{name}-%{version}.tar.bz2
 %global debug_package %{nil}
+%global __strip /bin/true
 
 # UI (QtMultimedia, the camera backend and Nemo.Configuration ship with Sailfish OS itself)
 Requires:   sailfishsilica-qt5 >= 1.1.0
@@ -34,6 +37,8 @@ rm -rf %{buildroot}
 install -d %{buildroot}%{_datadir}/%{name}
 cp -r qml python %{buildroot}%{_datadir}/%{name}/
 find %{buildroot}%{_datadir}/%{name} -name __pycache__ -prune -exec rm -rf {} \;
+install -D -m 0755 lib/libfsh264.so %{buildroot}%{_datadir}/%{name}/lib/libfsh264.so
+install -D -m 0644 lib/LICENSE.openh264 %{buildroot}%{_datadir}/%{name}/lib/LICENSE.openh264
 # Stamp the exact package version into the About page (fail if the marker moved)
 sed -i 's/appVersion: "[^"]*"/appVersion: "%{version}-%{release}"/' \
     %{buildroot}%{_datadir}/%{name}/qml/pages/AboutPage.qml
@@ -50,6 +55,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 05 2026 FastShot contributors - 0.4.0-57
+- Preview-stream video: the phone's droidvenc only takes the camera's recording output, so the
+  viewfinder frames now go to FastShot's own openh264 encoder (lib/libfsh264.so, BSD-2-Clause)
+  and on into the MP4. The camera's recording output into droidvenc is tried first.
 * Sat Dec 05 2026 FastShot contributors - 0.4.0-56
 - Preview-stream video: droidcamsrc refused "camera-device" in the pipeline text; camera number
   and mode are now set on the element afterwards (when it has them). A failed start lists each

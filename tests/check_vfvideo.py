@@ -8,9 +8,16 @@ import vfvideo  # noqa: E402
 
 have = {"droidcamsrc", "droidvenc", "mp4mux", "h264parse", "pulsesrc", "avenc_aac"}
 vfvideo._have = lambda n: n in have
+vfvideo._soft.update(tried=True, lib=None)          # own encoder: see below
+
+
+def _old(variants):
+    """The viewfinder -> droidvenc ways of 0.4.0-50..56 (vidsrc/openh264 ones come first, -57)."""
+    return [(n, t) for n, t in variants if not n.startswith("vidsrc") and "openh264" not in n]
+
 
 # without the preview parts: as in 0.4.0-50
-v = vfvideo._variants(0, 1920, 1080, True, preview=True)
+v = _old(vfvideo._variants(0, 1920, 1080, True, preview=True))
 names = [n for n, _ in v]
 assert names[0] == "mode 2, droidmem caps, droidvenc, avenc_aac", names[0]
 assert all("x264enc" not in n and "preview" not in n for n in names)
@@ -20,7 +27,7 @@ assert len(v) == 2 * 3 * 2, len(v)
 
 # with them: the preview variants come first, never with droid memory
 have.update({"jpegenc", "multifilesink", "videoscale"})
-v = vfvideo._variants(0, 1920, 1440, True, preview=True)
+v = _old(vfvideo._variants(0, 1920, 1440, True, preview=True))
 names = [n for n, _ in v]
 assert names[0] == "mode 2, raw caps, droidvenc, preview, avenc_aac", names[0]
 pv = [n for n in names if "preview" in n]
@@ -32,9 +39,24 @@ assert all("preview" not in n for n, _ in vfvideo._variants(0, 1920, 1080, True,
 
 assert "snapvalve" not in v[0][1]                         # no valve/appsink: no photo branch
 have.update({"valve", "appsink"})
-v = vfvideo._variants(0, 1920, 1440, True, preview=True)
+v = _old(vfvideo._variants(0, 1920, 1440, True, preview=True))
 assert "valve name=snapvalve drop=true" in v[0][1] and "appsink name=snapsink" in v[0][1]
 assert all("snapvalve" not in t for n, t in v if "preview" not in n)
+
+# 0.4.0-57: the recording output first, then the own encoder (when its library loads)
+full = vfvideo._variants(0, 1920, 1440, True, preview=True)
+assert full[0][0] == "vidsrc, droidvenc, preview, avenc_aac", full[0][0]
+assert "src.vidsrc ! queue ! droidvenc name=venc" in full[0][1] and "camera-device=0 mode=2 " in full[0][1]
+assert not any("openh264" in n for n, _ in full)
+have.add("appsrc")
+vfvideo._soft.update(lib=object())
+full = vfvideo._variants(0, 1920, 1440, True, preview=True)
+soft = [n for n, _ in full if "openh264" in n]
+assert soft and soft[0] == "mode 2, openh264, preview, avenc_aac", soft
+st = dict(full)[soft[0]]
+assert "appsink name=frames" in st and "appsrc name=h264src" in st and "format=I420,width=1920,height=1440" in st
+assert [n for n, _ in full].index(soft[-1]) < len(full) - len(_old(full))
+vfvideo._soft.update(lib=None)
 
 # fast burst: image mode and raw caps first, preview first
 b = vfvideo._burst_variants(0, 1920, 1440, "/x/FB_%04d.jpg")
@@ -53,7 +75,7 @@ for rot, want in ((90, 6), (180, 3), (270, 8)):
 assert vfvideo.with_orientation(buf.getvalue(), 0) == buf.getvalue()
 
 have.add("x264enc")
-names = [n for n, _ in vfvideo._variants(1, 1280, 720, False)]
+names = [n for n, _ in _old(vfvideo._variants(1, 1280, 720, False))]
 assert not any("droidmem caps, x264enc" in n for n in names)
 assert all(n.endswith("no sound") for n in names)
 
