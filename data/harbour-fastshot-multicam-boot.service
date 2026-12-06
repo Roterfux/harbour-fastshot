@@ -1,0 +1,9 @@
+[Unit]
+Description=FastShot: extra back lenses off at boot (the front camera needs them off)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/share/harbour-fastshot/data/multicam-helper.sh off
+
+[Install]
+WantedBy=multi-user.target

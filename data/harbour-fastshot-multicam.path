@@ -1,0 +1,9 @@
+[Unit]
+Description=FastShot: watch for the app's extra-lens wish (ultra-wide, tele)
+
+[Path]
+PathChanged=/home/defaultuser/.local/share/harbour/fastshot/multicam-want
+Unit=harbour-fastshot-multicam.service
+
+[Install]
+WantedBy=multi-user.target

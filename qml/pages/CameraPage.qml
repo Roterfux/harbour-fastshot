@@ -77,6 +77,7 @@ Page {
     readonly property bool needPython: cfg.enhanceMode !== "off" || qrMode || cfg.saveDir === "" || cfg.queueLeft > 0
                                        || (cfg.burstHidden && cfg.burstDir === "")
                                        || (videoMode && cfg.streamVideo) || cfg.fastBurst
+                                       || cfg.extraLenses || multicamOn
     readonly property var flashModes: [Camera.FlashAuto, Camera.FlashOn, Camera.FlashOff]
     readonly property var flashNames: [qsTr("Auto"), qsTr("On"), qsTr("Off")]
     readonly property var modeNames: ({ off: qsTr("Off"), auto: qsTr("Smart auto"), lowlight: qsTr("Low light"),
@@ -133,6 +134,7 @@ Page {
         property bool burstArmed: false     // 0.4.0-60: fast burst's own crash guard
         property int streamPreviewFix: 0        // extra turn of that preview (dconf), if it is wrong
         property bool fastBurst: false          // experimental (0.4.0-52): hold = preview-stream burst
+        property bool extraLenses: false        // 0.4.0-65: ultra-wide + tele on while FastShot uses the back camera
         property int nightFrames: 4             // night shot: photos stacked per press in the dark, 0 = off
         property bool nightUnder: true          // night shot frames 1 EV darker (lights keep detail)
         property int burstN: 3                 // 2..5: how many frames per press
@@ -962,6 +964,7 @@ Page {
             t.push("  " + all[i].deviceId + " | " + all[i].displayName + " | position "
                    + all[i].position + " | orientation " + all[i].orientation)
         t.push("Selected: " + (selectedId || "(default)") + ", orientation " + camera.orientation)
+        t.push("Extra lenses: setting " + (cfg.extraLenses ? "on" : "off") + ", " + (multicamNote || "not checked"))
         t.push("Phone turned: " + deviceRotation + " (" + rotationSource() + "; orientation sensor "
                + osRotation + ", accelerometer " + accelRotation + "), photo rotation now "
                + captureRotation())
@@ -1691,6 +1694,10 @@ Page {
                 importModule("vfvideo", function () {
                     if (cfg.streamVideo || cfg.fastBurst) page.updateStreamProbe()
                 })
+                importModule("multicam", function () {
+                    page.multicamReady = true
+                    page.applyLenses()
+                })
                 importModule("camworker", function () {
                     python.call("camworker.warm_up", [], function () {})
                     python.call("camworker.camera_dir", [], function (dir) { cfg.saveDir = dir })
@@ -1715,6 +1722,50 @@ Page {
                 page.message = lines[lines.length - 1] || lines[lines.length - 2]
             }
         }
+    }
+
+    // ------------------------------------------------------------------ extra back lenses
+    // 0.4.0-65: the ultra-wide and tele lenses are off in the phone's camera config (with them on
+    // the front camera does not work). With the setting on, FastShot asks its root helper
+    // (python/multicam.py) to switch them on while it uses the back camera, and off for the front
+    // camera and when it closes. Each switch restarts the phone's camera service.
+    property bool multicamReady: false
+    property bool multicamOn: false         // what the camera config said at the last look
+    property string multicamNote: ""        // for Camera info
+    function applyLenses() {
+        if (!multicamReady) return
+        var on = cfg.extraLenses && !cfg.front
+        py.call("multicam.want", [on], function (done) {
+            py.call("multicam.state", [], function (s) {
+                page.multicamOn = s[0] === "on"
+                page.multicamNote = (s[3] ? "" : "helper not installed; ") + "config " + (s[0] || "?")
+                                    + (s[1] ? ", helper: " + s[1] + (s[2] >= 0 ? " " + s[2] + " s ago" : "") : "")
+            })
+            if (!done) {
+                page.message = on ? qsTr("Switching the ultra-wide and tele lenses on… restart FastShot if they do not show")
+                                  : qsTr("Switching the extra lenses off for the front camera…")
+                multicamCheck.restart()
+            }
+        })
+    }
+    Timer {                                 // the helper needs a few seconds: look again
+        id: multicamCheck
+        interval: 4000
+        onTriggered: py.call("multicam.state", [], function (s) {
+            page.multicamOn = s[0] === "on"
+            page.multicamNote = (s[3] ? "" : "helper not installed; ") + "config " + (s[0] || "?")
+                                + (s[1] ? ", helper: " + s[1] + (s[2] >= 0 ? " " + s[2] + " s ago" : "") : "")
+            if (!s[3]) page.message = qsTr("The lens helper is not installed: reinstall FastShot.")
+        })
+    }
+    Connections {
+        target: cfg
+        onExtraLensesChanged: page.applyLenses()
+        onFrontChanged: page.applyLenses()
+    }
+    Connections {                           // off again when FastShot closes (front camera works)
+        target: Qt.application
+        onAboutToQuit: if (page.multicamReady && page.multicamOn) py.call_sync("multicam.want", [false])
     }
 
     // ------------------------------------------------------------------ night mode

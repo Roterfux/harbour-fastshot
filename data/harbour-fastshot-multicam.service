@@ -1,0 +1,6 @@
+[Unit]
+Description=FastShot: switch the extra back lenses (ultra-wide, tele) as the app asks
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/share/harbour-fastshot/data/multicam-helper.sh

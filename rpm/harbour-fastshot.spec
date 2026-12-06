@@ -1,7 +1,8 @@
+%{!?_unitdir:%global _unitdir /usr/lib/systemd/system}
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    64
+Release:    65
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -43,18 +44,48 @@ install -D -m 0644 lib/LICENSE.openh264 %{buildroot}%{_datadir}/%{name}/lib/LICE
 sed -i 's/appVersion: "[^"]*"/appVersion: "%{version}-%{release}"/' \
     %{buildroot}%{_datadir}/%{name}/qml/pages/AboutPage.qml
 grep -q 'appVersion: "%{version}-%{release}"' %{buildroot}%{_datadir}/%{name}/qml/pages/AboutPage.qml
+# 0.4.0-65: root helper for the extra back lenses (ultra-wide, tele), see data/multicam-helper.sh
+install -D -m 0755 data/multicam-helper.sh %{buildroot}%{_datadir}/%{name}/data/multicam-helper.sh
+for u in %{name}-multicam.path %{name}-multicam.service %{name}-multicam-boot.service; do
+    install -D -m 0644 data/$u %{buildroot}%{_unitdir}/$u
+done
 install -D -m 0644 harbour-fastshot.desktop %{buildroot}%{_datadir}/applications/%{name}.desktop
 for size in 86x86 108x108 128x128 172x172; do
     install -D -m 0644 icons/$size/%{name}.png %{buildroot}%{_datadir}/icons/hicolor/$size/apps/%{name}.png
 done
 
+%post
+systemctl daemon-reload >/dev/null 2>&1 || :
+systemctl enable %{name}-multicam.path %{name}-multicam-boot.service >/dev/null 2>&1 || :
+systemctl start %{name}-multicam.path >/dev/null 2>&1 || :
+
+%preun
+if [ "$1" -eq 0 ]; then
+    systemctl stop %{name}-multicam.path >/dev/null 2>&1 || :
+    systemctl disable %{name}-multicam.path %{name}-multicam-boot.service >/dev/null 2>&1 || :
+    # back to Sony's setting: extra lenses off, front camera working
+    /bin/sh %{_datadir}/%{name}/data/multicam-helper.sh off >/dev/null 2>&1 || :
+fi
+
+%postun
+systemctl daemon-reload >/dev/null 2>&1 || :
+
 %files
 %defattr(-,root,root,-)
 %{_datadir}/%{name}
+%{_unitdir}/%{name}-multicam.path
+%{_unitdir}/%{name}-multicam.service
+%{_unitdir}/%{name}-multicam-boot.service
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sun Dec 06 2026 FastShot contributors - 0.4.0-65
+- Ultra-wide and tele lenses (Settings, Experimental): a root helper (installed with the app)
+  sets multiCameraEnable in the phone's camera config and restarts the camera service; FastShot
+  has them on only while it uses the back camera, off for the front camera, when it closes, at
+  boot and when the app is removed. Camera info shows the state
+
 * Sun Dec 06 2026 FastShot contributors - 0.4.0-64
 - Preview-stream video: the camera's recording output is no longer tried (never worked on the
   phone; in -63 it hung the camera: no preview, no Stop, no photos). The way that worked

@@ -345,6 +345,18 @@ Page {
             }
 
             TextSwitch {
+                text: qsTr("Ultra-wide and tele lenses")
+                checked: page.cfg.extraLenses
+                description: qsTr("The phone has them, but they are switched off because the front camera "
+                                  + "does not work while they are on. With this on, FastShot switches them on "
+                                  + "while it uses the back camera, and off for the front camera and when it "
+                                  + "closes. Each switch restarts the phone's camera service (a few seconds); "
+                                  + "restart FastShot if the lens buttons do not show. Ultra-wide photos may "
+                                  + "look yellowish.")
+                onCheckedChanged: page.cfg.extraLenses = checked
+            }
+
+            TextSwitch {
                 text: qsTr("Release camera when switching")
                 checked: page.cfg.switchUnload
                 description: qsTr("The camera is closed before the other one is opened. "
