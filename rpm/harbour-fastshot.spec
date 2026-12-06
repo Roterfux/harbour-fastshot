@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    60
+Release:    61
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -55,6 +55,11 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sun Dec 06 2026 FastShot contributors - 0.4.0-61
+- Preview-stream video: records at 720p (1080p ran at about 18 fps), the camera is asked for
+  720p first; the video is no longer upside down (90/270 swap in the MP4); Stop waits for the
+  muxer only, not 6 s for the camera's preview branches
+
 * Sun Dec 06 2026 FastShot contributors - 0.4.0-60
 - Preview-stream video, from a code review: Python sends "stream_started" as a message, so the
   screen switches to recording even while the worker is busy (the -59 check queued behind start);

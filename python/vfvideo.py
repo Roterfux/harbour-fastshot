@@ -197,7 +197,7 @@ def _variants(device, w, h, audio, preview=False):
 
 
 def _audio_part(aenc):
-    return ("pulsesrc ! queue ! audioconvert ! audioresample ! %s ! queue ! mux. " % aenc) if aenc else ""
+    return ("pulsesrc name=asrc ! queue ! audioconvert ! audioresample ! %s ! queue ! mux. " % aenc) if aenc else ""
 
 
 def _with_audio(out, name, video, aenc):
@@ -229,21 +229,38 @@ def _soft_variants(device, w, h, aenc, can_preview, can_snap):
     Python) -> appsrc -> MP4. The phone has no software H.264 encoder in GStreamer."""
     if _soft_lib() is None or not (_have("appsink") and _have("appsrc")):
         return []
-    frames = ("queue leaky=downstream max-size-buffers=1 ! videoconvert ! videoscale ! "
-              "video/x-raw,format=I420,width=%d,height=%d ! appsink name=frames max-buffers=1 drop=true "
-              "sync=false " % (w, h))
+    sw, sh = soft_size(w, h)
+    # 0.4.0-61: scale first (fewer pixels to convert), then I420 for the encoder
+    frames = ("queue leaky=downstream max-size-buffers=1 ! videoscale ! video/x-raw,width=%d,height=%d ! "
+              "videoconvert ! video/x-raw,format=I420 ! appsink name=frames max-buffers=1 drop=true "
+              "sync=false " % (sw, sh))
     enc = ("appsrc name=h264src is-live=true format=time do-timestamp=false "
            "caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse name=parse ! queue ! mux. ")
     out = []
+    # 0.4.0-61: 1080p ran at about 18 fps on the phone: first ask the camera for the smaller
+    # size itself, else take its frames and scale them down
+    cams = [(" %dp" % sh, "video/x-raw,width=%d,height=%d ! " % (sw, sh)), ("", "")] if (sw, sh) != (w, h) else [("", "")]
     for mode in (2, 1):
-        src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! " % (device, mode)
-        if can_preview:
-            extra = "t. ! " + _snap_branch() if can_snap else ""
-            _with_audio(out, "mode %d, openh264, preview" % mode,
-                        src + "tee name=t t. ! " + frames + "t. ! " + _preview_branch(w, h) + extra + enc, aenc)
-        _with_audio(out, "mode %d, openh264" % mode, src + frames + enc, aenc)
+        for tag, cap in cams:
+            src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %s" % (device, mode, cap)
+            pw, ph = (sw, sh) if cap else (w, h)
+            if can_preview:
+                extra = "t. ! " + _snap_branch() if can_snap else ""
+                _with_audio(out, "mode %d, openh264%s, preview" % (mode, tag),
+                            src + "tee name=t t. ! " + frames + "t. ! " + _preview_branch(pw, ph) + extra + enc, aenc)
+            _with_audio(out, "mode %d, openh264%s" % (mode, tag), src + frames + enc, aenc)
     out.sort(key=lambda v: 0 if ", preview" in v[0] else 1)
     return out
+
+
+SOFT_MAX_W = 1280            # 0.4.0-61: own encoder's largest width (1080p was too slow)
+
+
+def soft_size(w, h):
+    """The size the own encoder records at: at most SOFT_MAX_W wide, even numbers."""
+    if w <= SOFT_MAX_W:
+        return w, h
+    return SOFT_MAX_W, int(round(h * SOFT_MAX_W / float(w))) & ~1
 
 
 # --------------------------------------------------------------------------- own H.264 encoder
@@ -663,6 +680,13 @@ def _ready_to_start():
 
 # --------------------------------------------------------------------------- video
 
+def video_turn(rotation):
+    """The MP4's turn for the photos' rotation. 0.4.0-61: on the phone a back-camera video tagged
+    270 (as its photos) played upside down, so 90 and 270 swap for the video."""
+    r = int(rotation) % 360
+    return (r + 180) % 360 if r in (90, 270) else r
+
+
 def start(path, device, width, height, rotation=0, audio=True, preview=True):
     """Start recording to `path`. Returns ["", variant] on success, [error, ""] otherwise.
     The variant's name contains "preview" when small pictures for the screen are coming (and
@@ -690,7 +714,7 @@ def start(path, device, width, height, rotation=0, audio=True, preview=True):
     # 0.4.0-58: fragmented MP4, so a recording stays playable when the app is closed or dies
     pipe, name, error, soft = _launch("video", variants,
                                       "mp4mux name=mux fragment-duration=2000 ! filesink async=false location=\"%s\"" % path,
-                                      cleanup, rotation, (int(width), int(height)))
+                                      cleanup, video_turn(rotation), soft_size(int(width), int(height)))
     if pipe is None:
         note("not started: " + error)
         return [error, ""]
@@ -720,17 +744,30 @@ def stop():
         except Exception:
             pass
     if not err:
-        valve = pipe.get_by_name("snapvalve")
-        if valve is not None:                         # a closed valve also stops the end of stream
-            valve.set_property("drop", False)
-        pipe.send_event(Gst.Event.new_eos())          # mp4mux writes its index at the end
-        bus = pipe.get_bus()
-        msg = bus.timed_pop_filtered(int(STOP_WAIT * 1000) * Gst.MSECOND,
-                                     Gst.MessageType.EOS | Gst.MessageType.ERROR)
-        if msg is None:
+        # 0.4.0-61: wait for the end of stream at the muxer's output, not for the whole pipeline:
+        # the camera never ends its preview branches, so that wait always ran its 6 s out
+        done = threading.Event()
+
+        def at_mux(pad, info):
+            if info.get_event().type == Gst.EventType.EOS:
+                done.set()
+            return Gst.PadProbeReturn.OK
+        mux = pipe.get_by_name("mux")
+        if mux is not None:
+            mux.get_static_pad("src").add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, at_mux)
+        asrc = pipe.get_by_name("asrc")
+        if soft is not None:
+            if asrc is not None:                      # the own encoder sent its end already
+                asrc.send_event(Gst.Event.new_eos())
+        else:
+            valve = pipe.get_by_name("snapvalve")
+            if valve is not None:                     # a closed valve also stops the end of stream
+                valve.set_property("drop", False)
+            pipe.send_event(Gst.Event.new_eos())      # mp4mux writes its index at the end
+        if not done.wait(STOP_WAIT):
             err = "the file was not finished in time"
-        elif msg.type == Gst.MessageType.ERROR:
-            err = msg.parse_error()[0].message
+        else:
+            time.sleep(0.1)                           # the file sink writes the last bytes
     pipe.set_state(Gst.State.NULL)
     _clear_previews()
     ok = os.path.exists(path) and os.path.getsize(path) > 0

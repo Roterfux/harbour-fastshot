@@ -60,7 +60,7 @@ rd.set_state(Gst.State.NULL)
 dur = count[1] / Gst.SECOND
 print("%d bytes, %d frames, last at %.2f s, %s" % (size, count[0], dur, caps[:120]))
 assert count[0] > 40
-assert size > 50000
-assert "video/x-h264" in caps and "width=(int)1920" in caps, caps
+assert size > 20000
+assert "video/x-h264" in caps and "width=(int)1280" in caps, caps     # 0.4.0-61: at most 1280 wide
 assert 2.0 < dur < 5.0, dur
 print("SOFTH264_OK")
