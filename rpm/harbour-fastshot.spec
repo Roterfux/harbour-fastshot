@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    59
+Release:    60
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -55,6 +55,13 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sun Dec 06 2026 FastShot contributors - 0.4.0-60
+- Preview-stream video, from a code review: Python sends "stream_started" as a message, so the
+  screen switches to recording even while the worker is busy (the -59 check queued behind start);
+  two unclean ends in a row switch stream video off again; fast burst has its own crash guard;
+  the own encoder copies only the encoded bytes, frees itself on its own thread and reports
+  when it stops by itself; a failed camera-recording-output try sends stop-capture; an encoder
+  that will not start goes through the normal failure path.
 * Sat Dec 05 2026 FastShot contributors - 0.4.0-59
 - A preview-stream recording that did not end with Stop no longer switches preview-stream
   video off (the next tap went to the broken Qt recorder: 0-byte file); only a note is shown.

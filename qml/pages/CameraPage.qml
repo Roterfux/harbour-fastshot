@@ -129,6 +129,8 @@ Page {
         // streamArmed is the same crash guard as videoArmed
         property bool streamVideo: false
         property bool streamArmed: false
+        property int streamUnclean: 0       // 0.4.0-60: unclean ends in a row (closed app or crash)
+        property bool burstArmed: false     // 0.4.0-60: fast burst's own crash guard
         property int streamPreviewFix: 0        // extra turn of that preview (dconf), if it is wrong
         property bool fastBurst: false          // experimental (0.4.0-52): hold = preview-stream burst
         property int nightFrames: 4             // night shot: photos stacked per press in the dark, 0 = off
@@ -231,8 +233,22 @@ Page {
         if (cfg.streamArmed) {               // the last preview-stream recording did not end with Stop
             // 0.4.0-59: no longer switched off: on the phone this was mostly the app being closed
             // while recording (no crash), and then the next tap went to the broken Qt recorder
+            // 0.4.0-60: twice in a row is taken as a crash, and then it is switched off
             cfg.streamArmed = false
-            message = qsTr("The last preview-stream recording did not end with Stop; its video may be cut short.")
+            cfg.streamUnclean = cfg.streamUnclean + 1
+            if (cfg.streamUnclean >= 2) {
+                cfg.streamUnclean = 0
+                cfg.streamVideo = false
+                message = qsTr("Preview-stream video ended without Stop twice in a row (a crash?), so it was "
+                               + "switched off (Settings, Experimental).")
+            } else {
+                message = qsTr("The last preview-stream recording did not end with Stop; its video may be cut short.")
+            }
+        }
+        if (cfg.burstArmed) {                // fast burst took the app down
+            cfg.burstArmed = false
+            cfg.fastBurst = false
+            message = qsTr("Fast burst crashed the app, so it was switched off (Settings, Experimental).")
         }
         if (lastShot !== "") showLastPhoto()
     }
@@ -1660,6 +1676,13 @@ Page {
                     if (page.streamRecording || page.fastBursting) page.streamFrame = "file://" + file
                 })
                 setHandler("burst_frame", function (n) { page.burstCount = n })
+                // 0.4.0-60: a message, not a py.call answer: arrives even while the worker is busy
+                setHandler("stream_started", function (kind, variant) {
+                    if (kind === "video" && !page.streamAnswered) {
+                        py.call("vfvideo.note", ["screen: recorder runs, switching (message before the answer)"])
+                        page.streamStarted(["", variant])
+                    }
+                })
                 setHandler("stream_error", function (error) {
                     page.message = qsTr("Preview-stream video stopped: %1").arg(error)
                     page.stopStreamVideo()
@@ -1806,7 +1829,7 @@ Page {
         onTriggered: {
             if (page.inFlight > 0) return
             stop()
-            cfg.streamArmed = true                       // same crash guard as the video
+            cfg.burstArmed = true                        // fast burst's own crash guard (0.4.0-60)
             if (typeof cfg.sync === "function") cfg.sync()
             page.streamHold = true
             fastBurstStartDelay.restart()
@@ -1826,7 +1849,7 @@ Page {
                     page.fastBurstRunning = true
                     if (page.fastBurstStopWanted) page.stopFastBurst()
                 } else {
-                    cfg.streamArmed = false
+                    cfg.burstArmed = false
                     page.fastBursting = false
                     page.streamHold = false
                     page.message = qsTr("Fast burst failed: %1").arg(r ? r[0] : "?")
@@ -1845,7 +1868,7 @@ Page {
         py.call("vfvideo.burst_stop", [cfg.saveDir], function (r) {
             page.fastBursting = false
             page.streamFrame = ""
-            cfg.streamArmed = false
+            cfg.burstArmed = false
             streamRelease.restart()
             holdEnhancing(5)
             if (r && r[0] > 0) {
@@ -1900,33 +1923,16 @@ Page {
         interval: 700                   // the camera must be closed before GStreamer opens it
         onTriggered: {
             page.streamAnswered = false
-            streamWatch.restart()
             py.call("vfvideo.start", page.streamJob, page.streamStarted)
         }
     }
-    // 0.4.0-59: on the phone the recording ran but the screen stayed on "Starting…": if the
-    // answer is late, ask whether the recorder runs and switch to recording then
-    Timer {
-        id: streamWatch
-        interval: 2000
-        repeat: true
-        running: false
-        onTriggered: {
-            if (page.streamAnswered) { stop(); return }
-            py.call("vfvideo.running_variant", [], function (v) {
-                if (!page.streamAnswered && v !== "") {
-                    py.call("vfvideo.note", ["screen: no answer yet, but recording runs: switching"])
-                    page.streamStarted(["", v])
-                }
-            })
-        }
-    }
+    // 0.4.0-59/60: on the phone the recording ran but the screen stayed on "Starting…": Python
+    // also sends "stream_started" when the recorder runs; whichever comes first switches
     function streamStarted(r) {
             py.call("vfvideo.note", ["screen got the answer: " + (r ? r[0] + " / " + r[1] : "none")
                                      + (page.streamAnswered ? " (already switched)" : "")])
             if (page.streamAnswered) return
             page.streamAnswered = true
-            streamWatch.stop()
             page.streamBusy = false
             page.updateStreamProbe()
             if (r && r[0] === "") {
@@ -1952,6 +1958,7 @@ Page {
             page.streamRecording = false
             page.streamFrame = ""
             cfg.streamArmed = false
+            cfg.streamUnclean = 0                    // a clean Stop
             streamRelease.restart()
             if (r && r[0] !== "") {
                 page.lastVideo = r[0]

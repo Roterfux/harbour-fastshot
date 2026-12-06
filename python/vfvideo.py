@@ -287,6 +287,7 @@ class _SoftEncoder:
             raise RuntimeError("openh264 would not start for %dx%d" % (w, h))
         self.out = ctypes.create_string_buffer(w * h * 2)
         self.stop_flag = threading.Event()
+        self.close_lock = threading.Lock()
         self.frames = self.encoded = 0
         self.error = ""
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -295,6 +296,25 @@ class _SoftEncoder:
         self.thread.start()
 
     def _run(self):
+        try:
+            self._loop()
+        except Exception as exc:
+            self.error = "encoder thread: %s" % exc
+        finally:
+            self._close()               # 0.4.0-60: the thread owns the encoder, frees it on its way out
+        if not self.stop_flag.is_set():
+            # 0.4.0-60: the video ended by itself: tell the screen instead of "recording" on
+            why = "own encoder stopped: " + (self.error or "push-buffer refused")
+            note(why)
+            with _lock:
+                mine = _rec["pipe"] is self.pipe
+                if mine:
+                    _rec["error"] = why
+            if mine:
+                _send("stream_error", why)
+
+    def _loop(self):
+        import ctypes
         Gst = _gst()
         lib = _soft_lib()
         sink, src = self.pipe.get_by_name("frames"), self.pipe.get_by_name("h264src")
@@ -309,7 +329,7 @@ class _SoftEncoder:
             if not ok:
                 continue
             try:
-                data = bytes(info.data)
+                data = info.data if isinstance(info.data, bytes) else bytes(info.data)
             finally:
                 buf.unmap(info)
             if len(data) < need:
@@ -325,27 +345,33 @@ class _SoftEncoder:
                 continue
             if n == 0:
                 continue
-            ob = Gst.Buffer.new_wrapped(self.out.raw[:n])
+            ob = Gst.Buffer.new_wrapped(ctypes.string_at(self.out, n))    # only the n bytes
             ob.pts = ob.dts = pts
             ob.duration = buf.duration
             self.encoded += 1
             if self.encoded % 150 == 1:
                 note("openh264: %d frames, %d encoded, %d bytes last" % (self.frames, self.encoded, n))
             if src.emit("push-buffer", ob) != Gst.FlowReturn.OK:
-                note("openh264: push-buffer refused")
-                break
+                if not self.stop_flag.is_set():
+                    self.error = "push-buffer refused"
+                return
+
+    def _close(self):
+        with self.close_lock:
+            if self.handle:
+                _soft_lib().fsh_close(self.handle)
+                self.handle = None
 
     def finish(self):
-        """Stop pulling, send the end of the video stream, free the encoder."""
+        """Stop pulling, send the end of the video stream; the thread frees the encoder."""
         self.stop_flag.set()
         self.thread.join(3.0)
         try:
             self.pipe.get_by_name("h264src").emit("end-of-stream")
         except Exception:
             pass
-        if self.handle and not self.thread.is_alive():    # never free it under a running encode
-            _soft_lib().fsh_close(self.handle)
-            self.handle = None
+        if not self.thread.is_alive() and self.thread.ident is None:
+            self._close()                                   # never started
 
 
 def _burst_variants(device, w, h, pattern):
@@ -550,18 +576,18 @@ def _launch(kind, variants, tail, cleanup, rotation=0, size=(0, 0)):
         if venc is not None and venc.find_property("target-bitrate") is not None:
             venc.set_property("target-bitrate", VIDEO_BITRATE)
         soft = None
+        problem = ""
         if pipe.get_by_name("h264src") is not None:
             try:
                 soft = _SoftEncoder(pipe, *size)
             except Exception as exc:
-                error = "%s: %s" % (name, exc)
-                _last["tried"].append(error)
-                continue
-        pipe.set_state(Gst.State.PLAYING)
-        if soft is not None:
-            soft.start()
-        _tag_rotation(pipe, int(rotation))
-        problem = _bus_error(pipe, START_WAIT)
+                problem = str(exc)            # 0.4.0-60: same failure path as the rest
+        if problem == "":
+            pipe.set_state(Gst.State.PLAYING)
+            if soft is not None:
+                soft.start()
+            _tag_rotation(pipe, int(rotation))
+            problem = _bus_error(pipe, START_WAIT)
         if problem == "":
             try:
                 problem = _start_extras(pipe, name, soft)
@@ -582,6 +608,11 @@ def _launch(kind, variants, tail, cleanup, rotation=0, size=(0, 0)):
         _last["tried"].append(error)
         note("failed: " + error)
         print("FastShot stream %s: %s" % (kind, error))
+        if name.startswith("vidsrc"):
+            try:                              # 0.4.0-60: no half-open recording left in the camera
+                pipe.get_by_name("src").emit("stop-capture")
+            except Exception:
+                pass
         pipe.set_state(Gst.State.NULL)
         time.sleep(0.3)                       # let the camera close before the next try
         cleanup()
@@ -611,6 +642,7 @@ def _begin(pipe, soft=None, **fields):
     with _lock:
         _rec.update(pipe=pipe, started=time.time(), error="", frames=0, soft=soft, **fields)
     threading.Thread(target=_watch, args=(pipe,), daemon=True).start()
+    _send("stream_started", fields.get("kind", ""), fields.get("variant", ""))
 
 
 def _ready_to_start():
