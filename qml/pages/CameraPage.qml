@@ -83,7 +83,7 @@ Page {
                                        || cfg.extraLenses || multicamOn
     readonly property var flashModes: [Camera.FlashAuto, Camera.FlashOn, Camera.FlashOff]
     readonly property var flashNames: [qsTr("Auto"), qsTr("On"), qsTr("Off")]
-    readonly property var modeNames: ({ off: qsTr("Off"), auto: qsTr("Smart auto"), lowlight: qsTr("Low light"),
+    readonly property var modeNames: ({ off: qsTr("Off"), auto: qsTr("Smart"), lowlight: qsTr("Low light"),
                                         vivid: qsTr("Vivid"), subtle: qsTr("Subtle"), document: qsTr("Document") })
 
     allowedOrientations: Orientation.Portrait
@@ -274,22 +274,29 @@ Page {
     property var lagSwitchU: []         // same, with the camera released first
     property bool switchedUnloaded: false
 
-    function beginSwitch() {
+    // change: what to switch (default: back <-> front; the lens buttons pass their own, 0.4.0-67)
+    property var switchChange: null
+    property int switchWaits: 0
+    function beginSwitch(change) {
         if (switching) return                   // one switch at a time
+        switchChange = change || function () { cfg.front = !cfg.front }
         switchSnap.scheduleUpdate()
         switchStart = Date.now()
         switching = true
         switchGuard.restart()
-        switchedUnloaded = cfg.switchUnload
+        // 0.4.0-67: with the extra lenses on (more than 2 cameras) a device change only takes
+        // effect when the camera was fully closed (tested on the phone: a camera that was only
+        // parked kept the old sensor, so back after front still showed the front camera)
+        switchedUnloaded = cfg.switchUnload || QtMultimedia.availableCameras.length > 2
         if (switchedUnloaded) {
             // Release the camera first, then change the device while nothing is open, then start
-            // again. 150 ms steps instead of the 500 ms of restartCamera(): the release of the
-            // old camera does not have to be complete for the new one to be asked for.
+            // again. 150 ms steps instead of the 500 ms of restartCamera().
             restarting = true
             switchStage = 1
+            switchWaits = 0
             switchStep.restart()
         } else {
-            cfg.front = !cfg.front              // the camera changes its device while running
+            switchChange()                      // the camera changes its device while running
         }
     }
 
@@ -299,7 +306,13 @@ Page {
         interval: 150
         onTriggered: {
             if (page.switchStage === 1) {
-                cfg.front = !cfg.front
+                // 0.4.0-67: until the camera says it is closed (at most 3 s)
+                if (camera.cameraStatus !== Camera.UnloadedStatus && page.switchWaits < 20) {
+                    page.switchWaits += 1
+                    switchStep.restart()
+                    return
+                }
+                page.switchChange()
                 page.switchStage = 2
                 switchStep.restart()
             } else {
@@ -1005,7 +1018,7 @@ Page {
                + " s, aperture " + camera.exposure.aperture)
         var lc = []
         for (var sc in lightCounts) lc.push(sc + " " + lightCounts[sc])
-        t.push("Smart auto light: last " + (lastLight || "none yet (needs Enhance: Smart auto)")
+        t.push("Smart light: last " + (lastLight || "none yet (needs Enhance: Smart)")
                + (lc.length ? "; this session " + lc.join(", ") : ""))
         t.push("Light sensor: "
                + (lux >= 0 ? Math.round(lux) + " lux" : (lightSensor ? "no reading yet" : "no sensor"))
@@ -2373,7 +2386,7 @@ Page {
     readonly property bool livePreviewOn: cfg.livePreview && cfg.enhanceMode !== "off"
                                           && cfg.enhanceMode !== "document"
     // Preset numbers without a photo to measure: no black/white point or white-balance change;
-    // exposure becomes a mild gamma. Smart auto uses the last photo's measured numbers.
+    // exposure becomes a mild gamma. Smart uses the last photo's measured numbers.
     readonly property var presetValues: ({
         lowlight: { exposure: 80, shadows: 55, highlights: 20, local: 25, color: 25, denoise: 60, sharpen: 25 },
         vivid: { exposure: 40, shadows: 25, highlights: 30, local: 50, color: 70, denoise: 15, sharpen: 45 },
@@ -3023,8 +3036,11 @@ Page {
                 MouseArea {
                     anchors.fill: parent
                     onClicked: {
-                        cfg.lens = index
                         page.message = ""
+                        if (index === page.lensIndex) return
+                        var wanted = index
+                        // 0.4.0-67: closed first, like back <-> front (else the old lens stays)
+                        page.beginSwitch(function () { cfg.lens = wanted })
                     }
                 }
             }

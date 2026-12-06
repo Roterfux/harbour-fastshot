@@ -220,7 +220,7 @@ Page {
                                : ""
                 menu: ContextMenu {
                     MenuItem { text: qsTr("Off"); onClicked: page.cfg.enhanceMode = "off" }
-                    MenuItem { text: qsTr("Smart auto"); onClicked: page.cfg.enhanceMode = "auto" }
+                    MenuItem { text: qsTr("Smart"); onClicked: page.cfg.enhanceMode = "auto" }
                     MenuItem { text: qsTr("Low light"); onClicked: page.cfg.enhanceMode = "lowlight" }
                     MenuItem { text: qsTr("Vivid"); onClicked: page.cfg.enhanceMode = "vivid" }
                     MenuItem { text: qsTr("Subtle"); onClicked: page.cfg.enhanceMode = "subtle" }
@@ -254,7 +254,7 @@ Page {
                 text: qsTr("Show the enhanced look in the viewfinder")
                 enabled: page.cfg.enhanceMode !== "off"
                 checked: page.cfg.livePreview
-                description: qsTr("A preview with the values of the last photo (smart auto) or of the preset. "
+                description: qsTr("A preview with the values of the last photo (Smart) or of the preset. "
                                   + "Uses more battery.")
                 onCheckedChanged: page.cfg.livePreview = checked
             }
