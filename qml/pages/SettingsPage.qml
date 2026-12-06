@@ -347,12 +347,12 @@ Page {
             TextSwitch {
                 text: qsTr("Ultra-wide and tele lenses")
                 checked: page.cfg.extraLenses
-                description: qsTr("The phone has them, but they are switched off because the front camera "
-                                  + "does not work while they are on. With this on, FastShot switches them on "
-                                  + "while it uses the back camera, and off for the front camera and when it "
-                                  + "closes. Each switch restarts the phone's camera service (a few seconds); "
-                                  + "restart FastShot if the lens buttons do not show. Ultra-wide photos may "
-                                  + "look yellowish.")
+                description: qsTr("The phone has them, but Sony switched them off for the whole phone. This "
+                                  + "switches them on for all camera apps until you switch it off again (also "
+                                  + "after a restart of the phone). Close and reopen FastShot after switching: "
+                                  + "then the lens buttons show. While on, other camera apps may show the front "
+                                  + "camera upside down (FastShot corrects it). Ultra-wide photos may look "
+                                  + "yellowish.")
                 onCheckedChanged: page.cfg.extraLenses = checked
             }
 

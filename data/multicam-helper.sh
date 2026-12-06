@@ -1,10 +1,10 @@
 #!/bin/sh
 # FastShot root helper (0.4.0-65): switches the Xperia 10 III's ultra-wide and tele lenses on or
-# off for the app. Sony turned them off (multiCameraEnable=FALSE in the camera config) because the
-# front camera does not work while they are on, so FastShot only has them on while it uses them.
+# off for the app. Sony turned them off (multiCameraEnable=FALSE in the camera config) because
+# with them on the phone reports the front camera's turn wrong (FastShot corrects that).
 #
-#   multicam-helper.sh        read the app's wish (first word of its want file: on / off)
-#   multicam-helper.sh off    switch off whatever the wish (at boot and when the app is removed)
+#   multicam-helper.sh        read the app's wish (first word of its want file: on / off), also at boot
+#   multicam-helper.sh off    switch off whatever the wish (when the app is removed)
 #
 # Only the one line is changed; the original file is kept once as .fastshot-bak. The state file
 # tells the app what is set now. Runs from harbour-fastshot-multicam.service (root).

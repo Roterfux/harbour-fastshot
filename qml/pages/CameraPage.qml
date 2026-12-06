@@ -60,6 +60,9 @@ Page {
     }
 
     function lensLabel(info, index) {
+        // 0.4.0-66: Xperia 10 III with the extra lenses on: back cameras 0 main, 1 ultra-wide, 2 tele
+        // (from test pictures on the phone)
+        if (!front && backCameras.length === 3) return [qsTr("Main"), qsTr("Ultra-wide"), qsTr("Tele")][index]
         var name = String(info.displayName || "").toLowerCase()
         if (name.indexOf("wide") >= 0) return qsTr("Wide")
         if (name.indexOf("tele") >= 0 || name.indexOf("zoom") >= 0) return qsTr("Tele")
@@ -163,8 +166,12 @@ Page {
     // so the turn of the phone is SUBTRACTED for the back camera and ADDED for the front one.
     // Up to 0.2.0-8 it was the Android formula: upright and upside down were right (there + and -
     // give the same), but both sideways positions came out upside down (log of 2026-11-10).
+    // 0.4.0-66: with the ultra-wide and tele lenses on, the phone reports the front sensor like a
+    // back one (Android 90, Qt 270 instead of 90): FastShot counts it as the usual front value
+    readonly property bool frontTurnWrong: front && camera.orientation === 270
+    function sensorAngle() { return frontTurnWrong ? 90 : camera.orientation }
     function captureRotation() {
-        var s = camera.orientation
+        var s = sensorAngle()
         var r = front ? (s + deviceRotation) % 360 : (s - deviceRotation + 360) % 360
         return (r + cfg.photoFix) % 360
     }
@@ -1732,9 +1739,14 @@ Page {
     property bool multicamReady: false
     property bool multicamOn: false         // what the camera config said at the last look
     property string multicamNote: ""        // for Camera info
+    // 0.4.0-66: on the phone the front camera does work with the lenses on (only its turn is
+    // reported wrong, see sensorAngle), and an app reads the camera list once at its start: so the
+    // lenses now simply follow the setting (also over reboots), with no switch on start, close or
+    // front camera - each switch restarted the camera service, the app read 0 cameras meanwhile
+    // and everything was slow
     function applyLenses() {
         if (!multicamReady) return
-        var on = cfg.extraLenses && !cfg.front
+        var on = cfg.extraLenses
         py.call("multicam.want", [on], function (done) {
             py.call("multicam.state", [], function (s) {
                 page.multicamOn = s[0] === "on"
@@ -1742,8 +1754,8 @@ Page {
                                     + (s[1] ? ", helper: " + s[1] + (s[2] >= 0 ? " " + s[2] + " s ago" : "") : "")
             })
             if (!done) {
-                page.message = on ? qsTr("Switching the ultra-wide and tele lenses on… restart FastShot if they do not show")
-                                  : qsTr("Switching the extra lenses off for the front camera…")
+                page.message = on ? qsTr("Switching the ultra-wide and tele lenses on. Close FastShot and open it again in a few seconds to use them.")
+                                  : qsTr("Switching the ultra-wide and tele lenses off. Close FastShot and open it again in a few seconds.")
                 multicamCheck.restart()
             }
         })
@@ -1761,11 +1773,6 @@ Page {
     Connections {
         target: cfg
         onExtraLensesChanged: page.applyLenses()
-        onFrontChanged: page.applyLenses()
-    }
-    Connections {                           // off again when FastShot closes (front camera works)
-        target: Qt.application
-        onAboutToQuit: if (page.multicamReady && page.multicamOn) py.call_sync("multicam.want", [false])
     }
 
     // ------------------------------------------------------------------ night mode
@@ -2300,7 +2307,8 @@ Page {
             fillMode: VideoOutput.PreserveAspectFit
             // The Sailfish camera backend already turns the frames upright; adding the sensor's
             // mounting angle (camera.orientation) on top turned the picture by 90 degrees.
-            orientation: ((cfg.viewfinderFix % 360) + 360) % 360
+            // (0.4.0-66: plus 180 for the front camera whose turn is reported wrong, see sensorAngle)
+            orientation: (((cfg.viewfinderFix + (page.frontTurnWrong ? 180 : 0)) % 360) + 360) % 360
         }
 
         // Preview-stream recording: the camera is in Python's hands, the picture comes as small

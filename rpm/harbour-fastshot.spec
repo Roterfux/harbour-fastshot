@@ -2,7 +2,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    65
+Release:    66
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -80,6 +80,13 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sun Dec 06 2026 FastShot contributors - 0.4.0-66
+- Ultra-wide and tele lenses: follow the setting only (also at boot), no more switching on start,
+  close or front camera (each switch restarted the camera service: 0 cameras, very slow start).
+  Tested on the phone: with them on there are cameras 0 main, 1 ultra-wide, 2 tele, 3 front;
+  the front camera works but reports the back camera's turn, which FastShot now corrects.
+  Lens buttons Main / Ultra-wide / Tele
+
 * Sun Dec 06 2026 FastShot contributors - 0.4.0-65
 - Ultra-wide and tele lenses (Settings, Experimental): a root helper (installed with the app)
   sets multiCameraEnable in the phone's camera config and restarts the camera service; FastShot

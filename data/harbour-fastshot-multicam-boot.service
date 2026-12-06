@@ -1,9 +1,11 @@
 [Unit]
-Description=FastShot: extra back lenses off at boot (the front camera needs them off)
+Description=FastShot: extra back lenses (ultra-wide, tele) as the app's setting says, at boot
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh /usr/share/harbour-fastshot/data/multicam-helper.sh off
+# 0.4.0-66: applies the app's wish (was: always off, then every FastShot start had to restart
+# the camera service and the app read no cameras meanwhile)
+ExecStart=/bin/sh /usr/share/harbour-fastshot/data/multicam-helper.sh
 
 [Install]
 WantedBy=multi-user.target
