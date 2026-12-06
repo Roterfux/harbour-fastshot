@@ -239,7 +239,9 @@ def _soft_variants(device, w, h, aenc, can_preview, can_snap):
     out = []
     # 0.4.0-61: 1080p ran at about 18 fps on the phone: first ask the camera for the smaller
     # size itself, else take its frames and scale them down
-    cams = [(" %dp" % sh, "video/x-raw,width=%d,height=%d ! " % (sw, sh)), ("", "")] if (sw, sh) != (w, h) else [("", "")]
+    # (0.4.0-63: the scaling way has its own name, so the remembered -57..-62 way does not keep
+    # the camera-size way from ever being tried)
+    cams = [(" %dp" % sh, "video/x-raw,width=%d,height=%d ! " % (sw, sh)), (" scaled", "")] if (sw, sh) != (w, h) else [("", "")]
     for mode in (2, 1):
         for tag, cap in cams:
             src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %s" % (device, mode, cap)

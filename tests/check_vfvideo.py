@@ -55,7 +55,7 @@ soft = [n for n, _ in full if "openh264" in n]
 assert soft and soft[0] == "mode 2, openh264 960p, preview, avenc_aac", soft     # 0.4.0-61
 st = dict(full)[soft[0]]
 assert "appsink name=frames" in st and "appsrc name=h264src" in st and "src.vfsrc ! video/x-raw,width=1280,height=960 ! " in st
-assert "width=1280,height=960 ! videoconvert ! video/x-raw,format=I420" in dict(full)["mode 2, openh264, preview, avenc_aac"]
+assert "width=1280,height=960 ! videoconvert ! video/x-raw,format=I420" in dict(full)["mode 2, openh264 scaled, preview, avenc_aac"]
 assert vfvideo.video_turn(270) == 90 and vfvideo.video_turn(90) == 270 and vfvideo.video_turn(180) == 180
 assert [n for n, _ in full].index(soft[-1]) < len(full) - len(_old(full))
 vfvideo._soft.update(lib=None)
