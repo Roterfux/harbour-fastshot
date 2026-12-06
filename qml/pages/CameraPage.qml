@@ -1787,6 +1787,13 @@ Page {
     // vfvideo's preview branch); turned like the photo, plus streamPreviewFix if that is wrong
     property string streamFrame: ""
     property int streamRotation: 0
+    // 0.4.0-62: preview-stream frames lie 180 degrees from the photos' sensor picture when the
+    // turn is 90/270 (video and screen copy were upside down on the phone): for the screen copy,
+    // the MP4 tag, photos while recording and fast-burst photos alike
+    function streamTurn(r) {
+        r = ((r % 360) + 360) % 360
+        return (r === 90 || r === 270) ? (r + 180) % 360 : r
+    }
     property bool streamCanSnap: false  // this recording has the photo branch (0.4.0-52)
 
     function snapWhileRecording() {
@@ -1817,7 +1824,7 @@ Page {
         fastBurstStopWanted = false
         burstCount = 0
         streamFrame = ""
-        streamRotation = captureRotation()
+        streamRotation = streamTurn(captureRotation())
         holdEnhancing(10)
         fastBurstHandover.restart()
     }
@@ -1904,7 +1911,7 @@ Page {
         message = ""
         videoError = ""
         var name = "VID_" + Qt.formatDateTime(new Date(), "yyyyMMdd_hhmmss") + ".mp4"
-        streamRotation = captureRotation()
+        streamRotation = streamTurn(captureRotation())
         streamFrame = ""
         streamJob = [cfg.saveDir + "/" + name, front ? 1 : 0, videoViewfinder.width, videoViewfinder.height,
                      streamRotation, true, true]

@@ -681,8 +681,9 @@ def _ready_to_start():
 # --------------------------------------------------------------------------- video
 
 def video_turn(rotation):
-    """The MP4's turn for the photos' rotation. 0.4.0-61: on the phone a back-camera video tagged
-    270 (as its photos) played upside down, so 90 and 270 swap for the video."""
+    """The stream frames' turn for the photos' rotation: on the phone a back-camera video tagged
+    270 (as its photos) played upside down, so 90 and 270 swap. 0.4.0-62: QML does this itself
+    (streamTurn) for every stream use; kept here for the tests."""
     r = int(rotation) % 360
     return (r + 180) % 360 if r in (90, 270) else r
 
@@ -714,7 +715,7 @@ def start(path, device, width, height, rotation=0, audio=True, preview=True):
     # 0.4.0-58: fragmented MP4, so a recording stays playable when the app is closed or dies
     pipe, name, error, soft = _launch("video", variants,
                                       "mp4mux name=mux fragment-duration=2000 ! filesink async=false location=\"%s\"" % path,
-                                      cleanup, video_turn(rotation), soft_size(int(width), int(height)))
+                                      cleanup, rotation, soft_size(int(width), int(height)))
     if pipe is None:
         note("not started: " + error)
         return [error, ""]

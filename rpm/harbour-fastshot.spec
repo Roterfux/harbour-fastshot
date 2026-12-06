@@ -1,7 +1,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    61
+Release:    62
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -55,6 +55,10 @@ done
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sun Dec 06 2026 FastShot contributors - 0.4.0-62
+- Preview-stream: the 90/270 swap moved to the screen side, so the live picture while recording,
+  photos while recording and fast-burst photos are upright too, not only the MP4
+
 * Sun Dec 06 2026 FastShot contributors - 0.4.0-61
 - Preview-stream video: records at 720p (1080p ran at about 18 fps), the camera is asked for
   720p first; the video is no longer upside down (90/270 swap in the MP4); Stop waits for the
