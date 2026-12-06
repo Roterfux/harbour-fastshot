@@ -43,19 +43,21 @@ v = _old(vfvideo._variants(0, 1920, 1440, True, preview=True))
 assert "valve name=snapvalve drop=true" in v[0][1] and "appsink name=snapsink" in v[0][1]
 assert all("snapvalve" not in t for n, t in v if "preview" not in n)
 
-# 0.4.0-57: the recording output first, then the own encoder (when its library loads)
+# 0.4.0-64: the recording output (vidsrc) is no longer tried; the own encoder first
 full = vfvideo._variants(0, 1920, 1440, True, preview=True)
-assert full[0][0] == "vidsrc, droidvenc, preview, avenc_aac", full[0][0]
-assert "src.vidsrc ! queue ! droidvenc name=venc" in full[0][1] and "camera-device=0 mode=2 " in full[0][1]
+assert not any(n.startswith("vidsrc") for n, _ in full)
 assert not any("openh264" in n for n, _ in full)
 have.add("appsrc")
 vfvideo._soft.update(lib=object())
 full = vfvideo._variants(0, 1920, 1440, True, preview=True)
+assert not any(n.startswith("vidsrc") for n, _ in full)
 soft = [n for n, _ in full if "openh264" in n]
-assert soft and soft[0] == "mode 2, openh264 960p, preview, avenc_aac", soft     # 0.4.0-61
+assert full[0][0] == soft[0] == "mode 2, openh264 scaled, preview, avenc_aac", soft     # the way that worked
 st = dict(full)[soft[0]]
-assert "appsink name=frames" in st and "appsrc name=h264src" in st and "src.vfsrc ! video/x-raw,width=1280,height=960 ! " in st
-assert "width=1280,height=960 ! videoconvert ! video/x-raw,format=I420" in dict(full)["mode 2, openh264 scaled, preview, avenc_aac"]
+assert "appsink name=frames" in st and "appsrc name=h264src" in st
+assert "width=1280,height=960 ! videoconvert ! video/x-raw,format=I420" in st
+assert soft[2] == "mode 2, openh264 960p, preview, avenc_aac", soft
+assert "src.vfsrc ! video/x-raw,width=1280,height=960 ! " in dict(full)[soft[2]]
 assert vfvideo.video_turn(270) == 90 and vfvideo.video_turn(90) == 270 and vfvideo.video_turn(180) == 180
 assert [n for n, _ in full].index(soft[-1]) < len(full) - len(_old(full))
 vfvideo._soft.update(lib=None)

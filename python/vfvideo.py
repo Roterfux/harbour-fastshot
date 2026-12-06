@@ -191,8 +191,10 @@ def _variants(device, w, h, audio, preview=False):
                         out.append((name + ", " + aenc, video + audio_part))
                     out.append((name + ", no sound", video))
     out.sort(key=lambda v: 0 if ", preview" in v[0] else 1)     # stable: the rest keeps its order
-    first = _vidsrc_variants(device, w, h, aenc, can_preview, can_snap)
-    first += _soft_variants(device, w, h, aenc, can_preview, can_snap)
+    # 0.4.0-64: the recording-output ways (_vidsrc_variants) are no longer tried: on the phone
+    # they never gave frames, and in -63 the third one hung the camera (no preview, no Stop, no
+    # photos). The own encoder comes first.
+    first = _soft_variants(device, w, h, aenc, can_preview, can_snap)
     return first + out
 
 
@@ -241,7 +243,9 @@ def _soft_variants(device, w, h, aenc, can_preview, can_snap):
     # size itself, else take its frames and scale them down
     # (0.4.0-63: the scaling way has its own name, so the remembered -57..-62 way does not keep
     # the camera-size way from ever being tried)
-    cams = [(" %dp" % sh, "video/x-raw,width=%d,height=%d ! " % (sw, sh)), (" scaled", "")] if (sw, sh) != (w, h) else [("", "")]
+    # 0.4.0-64: the way that worked on the phone (camera's size, scaled here, 22 fps) first; the
+    # camera-gives-720p way only after it (not tried on the phone yet)
+    cams = [(" scaled", ""), (" %dp" % sh, "video/x-raw,width=%d,height=%d ! " % (sw, sh))] if (sw, sh) != (w, h) else [("", "")]
     for mode in (2, 1):
         for tag, cap in cams:
             src = "droidcamsrc name=src camera-device=%d mode=%d src.vfsrc ! %s" % (device, mode, cap)
