@@ -288,6 +288,8 @@ Page {
         // effect when the camera was fully closed (tested on the phone: a camera that was only
         // parked kept the old sensor, so back after front still showed the front camera)
         switchedUnloaded = cfg.switchUnload || QtMultimedia.availableCameras.length > 2
+        switchLog("switch asked: selected " + selectedId + ", camera device " + camera.deviceId
+                  + ", status " + camera.cameraStatus + ", release first " + switchedUnloaded)
         if (switchedUnloaded) {
             // Release the camera first, then change the device while nothing is open, then start
             // again. 150 ms steps instead of the 500 ms of restartCamera().
@@ -312,7 +314,9 @@ Page {
                     switchStep.restart()
                     return
                 }
+                page.switchLog("closed after " + page.switchWaits + " waits, status " + camera.cameraStatus)
                 page.switchChange()
+                page.switchLog("changed: selected " + page.selectedId + ", camera device " + camera.deviceId)
                 page.switchStage = 2
                 switchStep.restart()
             } else {
@@ -322,7 +326,16 @@ Page {
         }
     }
 
+    // 0.4.0-68: what each switch did, in camera-switch.log (read over SSH)
+    function switchLog(text) {
+        if (multicamReady) py.call("multicam.log", ["front " + cfg.front + ", lens " + cfg.lens + ": " + text])
+    }
+
     function endSwitch() {
+        if (switching) switchLog("running: selected " + selectedId + ", camera device " + camera.deviceId
+                                 + ", orientation " + camera.orientation + ", status " + camera.cameraStatus
+                                 + ", viewfinder " + camera.viewfinder.resolution
+                                 + ", photo " + camera.imageCapture.resolution)
         if (!switching || switchStage !== 0) return
         var list = switchedUnloaded ? lagSwitchU : lagSwitch
         remember(list, Date.now() - switchStart)
@@ -984,6 +997,8 @@ Page {
             t.push("  " + all[i].deviceId + " | " + all[i].displayName + " | position "
                    + all[i].position + " | orientation " + all[i].orientation)
         t.push("Selected: " + (selectedId || "(default)") + ", orientation " + camera.orientation)
+        t.push("Camera now: device " + camera.deviceId + ", front " + cfg.front + ", lens " + cfg.lens
+               + ", status " + camera.cameraStatus + ", turn wrong " + frontTurnWrong)
         t.push("Extra lenses: setting " + (cfg.extraLenses ? "on" : "off") + ", " + (multicamNote || "not checked"))
         t.push("Phone turned: " + deviceRotation + " (" + rotationSource() + "; orientation sensor "
                + osRotation + ", accelerometer " + accelRotation + "), photo rotation now "
@@ -1786,6 +1801,11 @@ Page {
     Connections {
         target: cfg
         onExtraLensesChanged: page.applyLenses()
+    }
+    Connections {                           // 0.4.0-68: camera-switch.log
+        target: camera
+        onDeviceIdChanged: page.switchLog("camera device now " + camera.deviceId)
+        onCameraStatusChanged: if (page.switching) page.switchLog("status " + camera.cameraStatus)
     }
 
     // ------------------------------------------------------------------ night mode
@@ -2687,9 +2707,11 @@ Page {
                 anchors.fill: parent
                 onClicked: {
                     page.enhancePicker = false
+                    var info = page.cameraInfo()                    // while the camera still runs
+                    if (page.multicamReady) py.call("multicam.save_info", [info])   // 0.4.0-68: for SSH
                     pageStack.push(Qt.resolvedUrl("SettingsPage.qml"),
                                    { cfg: cfg, keysStatus: page.keysStatus, gpuStatus: page.gpuStatus,
-                                     cameraInfo: page.cameraInfo() })   // while the camera still runs
+                                     cameraInfo: info })
                 }
             }
         }

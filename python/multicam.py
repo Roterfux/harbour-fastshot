@@ -42,6 +42,29 @@ def state():
     return [config_now(), answer, age, os.path.exists(HELPER)]
 
 
+def log(text):
+    """0.4.0-68: one timed line in camera-switch.log (read over SSH when a switch goes wrong)."""
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        path = os.path.join(APP_DIR, "camera-switch.log")
+        if os.path.exists(path) and os.path.getsize(path) > 200000:
+            os.replace(path, path + ".old")
+        with open(path, "a") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), text))
+    except OSError:
+        pass
+
+
+def save_info(text):
+    """0.4.0-68: the Camera info text also as a file (camera-info.txt in the app folder)."""
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        with open(os.path.join(APP_DIR, "camera-info.txt"), "w") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + text + "\n")
+    except OSError:
+        pass
+
+
 def want(on):
     """Ask the helper to switch the lenses on or off. Returns True when it is already so (nothing
     to wait for), False when the helper has work to do (it restarts the camera service: the app
