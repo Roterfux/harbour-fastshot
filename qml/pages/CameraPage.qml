@@ -901,7 +901,13 @@ Page {
     property var wideBroken: ({})       // camera id -> 16:9 sizes it refused (this session)
     readonly property int wideTry: wideBroken[selectedId] || 0
     readonly property var wideSize: wideTry < wideSizes.length ? wideSizes[wideTry] : null
-    readonly property var photoResolution: (wide && wideSize) ? wideSize : Qt.size(-1, -1)   // -1 = camera default
+    // 0.4.0-69: with the extra lenses on, the selfie camera claims the main camera's photo sizes
+    // (up to 4000x3000); its default asked for more than the 8 MP front sensor has, and the
+    // phone then gave a back lens (log on the phone: device 3 running, picture from the back).
+    // Its real sizes are the ultra-wide's (same sensor model): 3264x2448, at 16:9 2688x1512.
+    readonly property bool frontLensQuirk: front && QtMultimedia.availableCameras.length > 2
+    readonly property var photoResolution: frontLensQuirk ? (wide ? Qt.size(2688, 1512) : Qt.size(3264, 2448))
+                                           : (wide && wideSize) ? wideSize : Qt.size(-1, -1)   // -1 = camera default
 
     onWideChanged: {
         photoSize = ""                                  // measure the new format's first photo

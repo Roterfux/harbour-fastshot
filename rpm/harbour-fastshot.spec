@@ -2,7 +2,7 @@
 Name:       harbour-fastshot
 Summary:    Fast camera with optional automatic photo enhancement
 Version:    0.4.0
-Release:    68
+Release:    69
 License:    GPLv3+
 # Built for aarch64 only (the phone), with rpmbuild --target aarch64. The one compiled part,
 # lib/libfsh264.so (openh264 encoder, BSD-2-Clause), is built beforehand by tools/build-h264.sh
@@ -80,6 +80,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sun Dec 06 2026 FastShot contributors - 0.4.0-69
+- Selfie camera with the extra lenses on showed a back lens: it claims the main camera's photo
+  sizes, and its default (12 MP) is more than the 8 MP front sensor has. It now asks for the
+  front sensor's real sizes (3264x2448, 16:9 2688x1512). Found with the switch log of -68
+
 * Sun Dec 06 2026 FastShot contributors - 0.4.0-68
 - Diagnostics for the selfie camera showing a back lens with the extra lenses on: every camera
   switch is written to camera-switch.log and Camera info to camera-info.txt (app folder);
